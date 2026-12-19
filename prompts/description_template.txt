@@ -1,0 +1,19 @@
+{description_hook}
+
+🎧 Song Credits:
+Track: {track_title}
+Artist: {channel_name}
+Genre: {genre}
+Tempo: {tempo_bpm} BPM
+Mood: {mood}
+Production: Amayi Music Lab
+
+{timestamps_block}
+
+📝 Featured Lyrics:
+{featured_lyrics_block}
+
+🔔 Subscribe to {channel_name} for more original Hindi romantic & indie-pop tracks!
+👍 Like, share, and comment your favorite line below.
+
+{hashtags}

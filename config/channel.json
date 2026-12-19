@@ -1,0 +1,36 @@
+{
+  "channel_name": "Amyai",
+  "text_model": "gemini-3.5-flash-lite",
+  "lyria_model": "lyria-4",
+  "bpm_range": [88, 102],
+  "genre_pool": [
+    "Modern Hindi Indie-Pop / Pop-R&B",
+    "Contemporary Desi Indie-Pop",
+    "Bouncy Hindi Pop-R&B",
+    "Atmospheric Modern Hindi Pop"
+  ],
+  "cover_image": "assets/cover_base.MP4",
+  "canvas_width": 1920,
+  "canvas_height": 1080,
+  "canvas_bg_hex": "#F6F2E9",
+  "privacy_status": "unlisted",
+  "contains_synthetic_media": true,
+  "category_id": "10",
+  "default_language": "hi",
+  "min_duration_for_timestamps_sec": 45,
+  "keywords_per_track_range": [3, 4],
+  "keyword_history_window": 3,
+  "required_hashtags": [
+    "#Amyai",
+    "#HindiIndiePop",
+    "#LofiLoveSong"
+  ],
+  "fallback_hashtags": [
+    "#HindiLoFi",
+    "#HindiLoveSongs",
+    "#IndiePopIndia",
+    "#ModernRNB",
+    "#LateNightVibes",
+    "#DesiIndie"
+  ]
+}

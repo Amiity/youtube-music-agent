@@ -1,0 +1,18 @@
+# Secrets & local config
+client_secret.json
+.env
+token.json
+
+# Generated build artifacts
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# OS
+.DS_Store

@@ -1,0 +1,97 @@
+name: Publish Daily Kishvaz Track
+
+on:
+  schedule:
+    # 12:30 UTC == 18:00 IST (daily)
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+    inputs:
+      track_id:
+        description: "Optional track ID to resume (reuses build/<id>.wav if cached)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Generate plan, audio, and video without uploading to YouTube"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kishvaz-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Kishvaz agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          LYRIA_MODEL: ${{ vars.LYRIA_MODEL }}
+          TRACK_ID: ${{ inputs.track_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=()
+          if [ -n "$TRACK_ID" ]; then
+            ARGS+=("--track-id" "$TRACK_ID")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=("--dry-run")
+          fi
+          python scripts/agent.py "${ARGS[@]}"
+
+      - name: Preserve generated audio on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kishvaz-build-${{ github.run_id }}
+          path: |
+            build/*.wav
+            build/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Commit updated queue state
+        if: success() && inputs.dry_run != true
+        run: |
+          git config user.name "kishvaz-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A queue/history.json queue/next_track.json
+          if [ -d queue/archive ]; then
+            git add -A queue/archive
+          fi
+          if git diff --cached --quiet; then
+            echo "No changes to queue state."
+            exit 0
+          fi
+          git commit -m "chore: update queue history and consumed overrides"
+          git push
