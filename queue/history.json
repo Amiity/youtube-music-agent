@@ -190,5 +190,32 @@
     "privacy_status": "unlisted",
     "contains_synthetic_media": true,
     "uploaded_at": "2026-12-19T22:40:17.868767+00:00"
+  },
+  {
+    "id": "20261227-adhoora-khat",
+    "video_id": "-XgFog6e480",
+    "url": "https://youtu.be/-XgFog6e480",
+    "title": "Adhoora Khat — Amyai (Official Audio)",
+    "theme": "An unsent letter written on a rainy window seat, feelings never posted",
+    "keywords": [
+      "khat",
+      "adhoora",
+      "khamoshi",
+      "baarish",
+      "tere naam"
+    ],
+    "song_brief": "A 96 BPM soft acoustic indie-pop track in A minor featuring bright acoustic guitar plucks, a tight punchy pop-R&B groove, a warm sub-bass, and crystal-clear youthful tenor vocals. The arrangement balances intimate verses with an infectious, hummable chorus hook.",
+    "music_prompt": "96 BPM soft Hindi indie-pop with warm fingerpicked acoustic guitar, airy piano, light lo-fi drums with a soft kick and gentle snap, round subtle bass, and faint rain ambience. Intimate, breathy male tenor vocals, close-mic with a slight falsetto lift in the chorus, spacious reverb, minimal arrangement building gently into the final chorus.",
+    "tags": [
+      "Amyai",
+      "Adhoora Khat",
+      "Hindi indie pop",
+      "soft Hindi love song",
+      "emotional Hindi song",
+      "Hindi acoustic pop"
+    ],
+    "privacy_status": "unlisted",
+    "contains_synthetic_media": true,
+    "uploaded_at": "2026-12-19T23:13:09.774866+00:00"
   }
 ]
