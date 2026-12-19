@@ -1,4 +1,4 @@
-name: Publish Daily Kishvaz Track
+name: Publish Daily Amyai Track
 
 on:
   schedule:
@@ -21,7 +21,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: kishvaz-publish
+  group: Amyai-publish
   cancel-in-progress: false
 
 jobs:
@@ -50,7 +50,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Kishvaz agent
+      - name: Run Amyai agent
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -73,7 +73,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: kishvaz-build-${{ github.run_id }}
+          name: amyai-build-${{ github.run_id }}
           path: |
             build/*.wav
             build/*.json
@@ -83,7 +83,7 @@ jobs:
       - name: Commit updated queue state
         if: success() && inputs.dry_run != true
         run: |
-          git config user.name "kishvaz-agent[bot]"
+          git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A queue/history.json queue/next_track.json
           if [ -d queue/archive ]; then
