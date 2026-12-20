@@ -155,8 +155,9 @@ class TrackPlan(BaseModel):
     lyrics: str = Field(
         description=(
             "Original, simple, conversational, emotional Hindi-Urdu indie-pop lyrics "
-            "with section tags like [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. "
-            "Include a catchy 2-line chorus hook that AI vocals pronounce cleanly."
+            "with section tags: [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Pre-Chorus], "
+            "[Chorus], [Bridge], [Final Chorus], [Outro]. Keep each [Pre-Chorus] a soft, rising "
+            "2-line buildup and include a catchy 2-line chorus hook that AI vocals pronounce cleanly."
         )
     )
     featured_lyrics: list[str] = Field(
@@ -395,11 +396,12 @@ def _build_scaled_timestamps(duration_sec: float) -> list[str]:
     max_start = max(1, int(duration_sec) - 1)
     sections = [
         (0.00, "Intro"),
-        (0.12, "Verse 1"),
-        (0.30, "Chorus"),
+        (0.10, "Verse 1"),
+        (0.24, "Pre-Chorus"),
+        (0.32, "Chorus"),
         (0.50, "Verse 2"),
         (0.68, "Bridge"),
-        (0.82, "Final Chorus & Outro"),
+        (0.80, "Final Chorus & Outro"),
     ]
     lines: list[str] = []
     last_sec = -1
