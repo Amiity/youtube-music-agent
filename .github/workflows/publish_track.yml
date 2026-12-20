@@ -1,6 +1,11 @@
 name: Publish Daily Amyai Track
 
 on:
+  push:
+    paths:
+      - "inbox/**"
+      - "!inbox/README.md"
+      - "!inbox/.gitkeep"
   schedule:
     # 12:30 UTC == 18:00 IST (daily)
     - cron: "30 12 * * *"
@@ -12,7 +17,7 @@ on:
         default: ""
         type: string
       dry_run:
-        description: "Generate plan, audio, and video without uploading to YouTube"
+        description: "Generate plan, audio, video, and Reel without uploading to YouTube/Instagram"
         required: false
         default: false
         type: boolean
@@ -33,24 +38,44 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Check if push event contains an inbox audio file
+        id: check_inbox
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FOUND=$(find inbox -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.flac" -o -iname "*.ogg" -o -iname "*.aac" \) 2>/dev/null | head -n 1 || true)
+          if [ -n "$FOUND" ]; then
+            echo "Found inbox audio: $FOUND"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No audio file in inbox/ on this push; skipping run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Python
+        if: steps.check_inbox.outputs.run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
       - name: Install ffmpeg
+        if: steps.check_inbox.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -version | head -n 1
 
       - name: Install Python dependencies
+        if: steps.check_inbox.outputs.run == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Run Amyai agent
+        if: steps.check_inbox.outputs.run == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -69,8 +94,46 @@ jobs:
           fi
           python scripts/agent.py "${ARGS[@]}"
 
+      - name: Generate 9:16 Reel / Short clip
+        if: success() && steps.check_inbox.outputs.run == 'true'
+        env:
+          TRACK_ID: ${{ inputs.track_id }}
+        run: |
+          if [ -n "$TRACK_ID" ]; then
+            python scripts/make_reel.py --track-id "$TRACK_ID"
+          else
+            python scripts/make_reel.py
+          fi
+
+      - name: Upload Reel / Short artifact
+        if: success() && steps.check_inbox.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: amyai-reel-${{ github.run_id }}
+          path: |
+            build/*_reel.mp4
+            build/*_reel_caption.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish Reel to Instagram
+        if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          TRACK_ID: ${{ inputs.track_id }}
+        run: |
+          if [ -n "$TRACK_ID" ]; then
+            python scripts/ig_publish.py --track-id "$TRACK_ID"
+          else
+            python scripts/ig_publish.py
+          fi
+
       - name: Preserve generated audio on failure
-        if: failure()
+        if: failure() && steps.check_inbox.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: amyai-build-${{ github.run_id }}
@@ -81,17 +144,17 @@ jobs:
           retention-days: 7
 
       - name: Commit updated queue state
-        if: success() && inputs.dry_run != true
+        if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
         run: |
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A queue/history.json queue/next_track.json
+          git add -A queue/history.json queue/next_track.json inbox
           if [ -d queue/archive ]; then
             git add -A queue/archive
           fi
           if git diff --cached --quiet; then
-            echo "No changes to queue state."
+            echo "No changes to queue or inbox state."
             exit 0
           fi
-          git commit -m "chore: update queue history and consumed overrides"
+          git commit -m "chore: update queue and clear processed inbox [skip ci]"
           git push
