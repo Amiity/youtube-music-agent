@@ -1,0 +1,56 @@
+name: Test Instagram Reel Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      caption:
+        description: "Test caption for the Instagram Reel"
+        required: false
+        default: "Test Reel from Amyai automation ✨ #Amyai #HindiIndiePop"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test-instagram:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Create 10s sample Reel in build/
+        env:
+          CAPTION: ${{ inputs.caption }}
+        run: |
+          mkdir -p build
+          # Generate a gentle 10s stereo chord WAV (no Gemini / no Lyria cost)
+          ffmpeg -y -f lavfi -i "sine=frequency=220:duration=10" \
+            -f lavfi -i "sine=frequency=277.18:duration=10" \
+            -f lavfi -i "sine=frequency=329.63:duration=10" \
+            -filter_complex "amix=inputs=3:duration=first,volume=0.3" \
+            -ar 48000 -ac 2 build/ig-test.wav
+          python scripts/make_reel.py --track-id ig-test --clip-sec 10 --start-sec 0
+          printf "%s\n" "$CAPTION" > build/ig-test_reel_caption.txt
+
+      - name: Publish test Reel to Instagram
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          python scripts/ig_publish.py --track-id ig-test --strict
