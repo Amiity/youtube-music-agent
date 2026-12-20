@@ -1,6 +1,6 @@
 """Generate a 9:16 vertical Instagram Reel / YouTube Short from a built track.
 
-Automatically scans build/<id>.wav to find the strongest 25-30 second
+Automatically scans build/<id>.wav to find the strongest 30-45 second
 "slow -> high" emotional buildup and chorus drop (using RMS energy analysis),
 cuts cleanly with fade-in/out, renders a crisp 1080x1920 Reel using the
 configured cover asset (blurred vertical ambient backdrop + crisp centerpiece
@@ -9,7 +9,7 @@ configured cover asset (blurred vertical ambient backdrop + crisp centerpiece
 Usage:
     .venv/bin/python scripts/make_reel.py
     .venv/bin/python scripts/make_reel.py --track-id 20261227-adhoora-khat
-    .venv/bin/python scripts/make_reel.py --track-id 20261227-adhoora-khat --clip-sec 28
+    .venv/bin/python scripts/make_reel.py --track-id 20261227-adhoora-khat --clip-sec 38
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ def _percentile(vals: list[float], pct: float) -> float:
 
 def find_best_buildup_segment(
     rms: list[float],
-    clip_sec: int = 28,
+    clip_sec: int = 38,
     skip_start_sec: int = 8,
     skip_end_sec: int = 8,
 ) -> dict[str, Any]:
@@ -345,8 +345,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--clip-sec",
         type=int,
-        default=28,
-        help="Target Reel duration in seconds (default: 28).",
+        default=38,
+        help="Target Reel duration in seconds (default: 38, right in the 30-45s sweet spot).",
     )
     parser.add_argument(
         "--start-sec",
