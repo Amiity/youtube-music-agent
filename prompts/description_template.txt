@@ -6,7 +6,7 @@ Artist: {channel_name}
 Genre: {genre}
 Tempo: {tempo_bpm} BPM
 Mood: {mood}
-Production: Amayi Music Lab
+Production: Amyai Music Lab
 
 {timestamps_block}
 

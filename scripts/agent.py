@@ -67,7 +67,10 @@ KEYWORDS_PATH = ROOT_DIR / "data" / "keywords.json"
 HISTORY_PATH = ROOT_DIR / "queue" / "history.json"
 NEXT_TRACK_PATH = ROOT_DIR / "queue" / "next_track.json"
 NEXT_TRACK_ARCHIVE_DIR = ROOT_DIR / "queue" / "archive"
+INBOX_DIR = ROOT_DIR / "inbox"
 BUILD_DIR = ROOT_DIR / "build"
+
+INBOX_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
 
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -102,6 +105,7 @@ class ChannelConfig(BaseModel):
     contains_synthetic_media: bool = True
     category_id: str = "10"
     default_language: str = "hi"
+    fetch_comments: bool = False
     min_duration_for_timestamps_sec: float = 45.0
     keywords_per_track_range: tuple[int, int] = (3, 4)
     keyword_history_window: int = 3
@@ -518,6 +522,206 @@ def format_youtube_description(
     # Collapse 3+ consecutive newlines caused by an omitted {timestamps_block}.
     rendered = re.sub(r"\n{3,}", "\n\n", rendered).strip()
     return rendered[:5000]
+
+
+def _title_from_stem(stem: str) -> str:
+    cleaned = re.sub(r"[_\-]+", " ", stem).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.title() if cleaned else "Untitled Track"
+
+
+def find_next_inbox_audio(inbox_dir: Path = INBOX_DIR) -> Path | None:
+    """Return the oldest supported audio file waiting in inbox/, or None."""
+    if not inbox_dir.exists():
+        return None
+    candidates = [
+        p
+        for p in inbox_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in INBOX_AUDIO_EXTENSIONS and p.stat().st_size > 0
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: (p.stat().st_mtime, p.name.lower()))
+    return candidates[0]
+
+
+def parse_inbox_text_sidecar(txt_path: Path) -> dict[str, Any]:
+    """Parse an optional mobile-friendly <song>.txt sidecar file.
+
+    Optional header lines before the first blank line:
+        Title: My Song — Amyai (Official Audio)
+        Privacy: unlisted
+        Tags: Amyai, Hindi indie pop, love song
+        Theme: Rainy night longing
+        Mood: Tender and nostalgic
+        Genre: Hindi Indie-Pop
+        BPM: 92
+
+    Everything after the blank line (or the full file if no headers) is used verbatim
+    as the YouTube description.
+    """
+    raw = txt_path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    if not raw:
+        return {}
+
+    header_map = {
+        "title": "youtube_title",
+        "track_title": "track_title",
+        "privacy": "privacy_status",
+        "privacy_status": "privacy_status",
+        "tags": "tags",
+        "theme": "theme",
+        "mood": "mood",
+        "genre": "genre",
+        "bpm": "tempo_bpm",
+        "tempo_bpm": "tempo_bpm",
+    }
+
+    parsed: dict[str, Any] = {}
+    lines = raw.split("\n")
+    idx = 0
+    saw_header = False
+    while idx < len(lines):
+        line = lines[idx].strip()
+        if not line:
+            if saw_header:
+                idx += 1
+            break
+        if ":" not in line:
+            break
+        key_part, val_part = line.split(":", 1)
+        mapped = header_map.get(key_part.strip().lower())
+        if not mapped:
+            break
+        val = val_part.strip()
+        saw_header = True
+        if mapped == "tags":
+            parsed["tags"] = [t.strip() for t in val.split(",") if t.strip()]
+        elif mapped == "tempo_bpm":
+            try:
+                parsed["tempo_bpm"] = int(re.sub(r"[^\d]", "", val))
+            except ValueError:
+                pass
+        elif val:
+            parsed[mapped] = val
+        idx += 1
+
+    body = "\n".join(lines[idx:]).strip() if saw_header else raw
+    if body:
+        parsed["description"] = body
+    if parsed.get("youtube_title") and not parsed.get("track_title"):
+        base_title = re.split(r"\s*[—|–]\s*", parsed["youtube_title"])[0].strip()
+        parsed["track_title"] = base_title or parsed["youtube_title"]
+    return parsed
+
+
+def load_inbox_sidecar(audio_path: Path) -> tuple[dict[str, Any], list[Path]]:
+    """Load matching <stem>.json or <stem>.txt sidecar overrides next to an inbox audio file."""
+    overrides: dict[str, Any] = {}
+    sidecars: list[Path] = []
+
+    json_sidecar = audio_path.with_suffix(".json")
+    txt_sidecar = audio_path.with_suffix(".txt")
+
+    if json_sidecar.exists() and json_sidecar.stat().st_size > 0:
+        data = json.loads(json_sidecar.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected a JSON object in {json_sidecar}")
+        overrides.update(
+            {
+                k: v
+                for k, v in data.items()
+                if v is not None and not (isinstance(v, str) and not v.strip()) and v != []
+            }
+        )
+        sidecars.append(json_sidecar)
+    elif txt_sidecar.exists() and txt_sidecar.stat().st_size > 0:
+        overrides.update(parse_inbox_text_sidecar(txt_sidecar))
+        sidecars.append(txt_sidecar)
+
+    return overrides, sidecars
+
+
+def convert_audio_to_wav(source_path: Path, output_wav_path: Path) -> Path:
+    """Convert any inbox audio file (.mp3/.m4a/.wav/etc.) into 48 kHz stereo PCM WAV."""
+    output_wav_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_wav = output_wav_path.with_suffix(".tmp.wav")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(source_path),
+        "-vn",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        str(tmp_wav),
+    ]
+    logger.info("Converting inbox audio %s -> %s...", source_path.name, output_wav_path)
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        if tmp_wav.exists():
+            tmp_wav.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"ffmpeg failed converting {source_path}:\n{result.stderr[-2000:]}"
+        )
+    tmp_wav.replace(output_wav_path)
+    logger.info("Converted audio saved to %s (%d bytes).", output_wav_path, output_wav_path.stat().st_size)
+    return output_wav_path
+
+
+def cleanup_inbox_files(paths: list[Path]) -> None:
+    """Remove processed audio and sidecar files from inbox/ after a successful upload."""
+    for path in paths:
+        if path.exists():
+            path.unlink()
+            logger.info("Removed processed inbox file: %s", path)
+
+
+def build_direct_plan_from_overrides(
+    overrides: dict[str, Any],
+    fallback_stem: str,
+    config: ChannelConfig,
+) -> TrackPlan:
+    """Construct a TrackPlan directly without calling Gemini when custom metadata is supplied."""
+    bpm_mid = (config.bpm_range[0] + config.bpm_range[1]) // 2
+    base_title = str(overrides.get("track_title") or "").strip() or _title_from_stem(fallback_stem)
+    youtube_title = (
+        str(overrides.get("youtube_title") or "").strip()
+        or f"{base_title} — {config.channel_name} (Official Audio)"
+    )
+    description = str(overrides.get("description") or "").strip()
+    tags = [str(t).strip() for t in (overrides.get("tags") or []) if str(t).strip()]
+    if not tags:
+        tags = [config.channel_name, base_title, "Hindi indie pop", "romantic Hindi song"]
+    hashtags = [str(h).strip() for h in (overrides.get("hashtags") or []) if str(h).strip()]
+    if not hashtags:
+        hashtags = [*config.required_hashtags, _track_title_hashtag(base_title)]
+
+    return TrackPlan(
+        track_title=base_title,
+        theme=str(overrides.get("theme") or f"Custom upload: {base_title}").strip(),
+        genre=str(overrides.get("genre") or config.genre_pool[0]).strip(),
+        tempo_bpm=int(overrides.get("tempo_bpm") or bpm_mid),
+        mood=str(overrides.get("mood") or "Original release").strip(),
+        song_brief=str(overrides.get("song_brief") or f"Uploaded via inbox: {base_title}").strip(),
+        keywords=[str(k).strip() for k in (overrides.get("keywords") or []) if str(k).strip()],
+        lyrics=str(overrides.get("lyrics") or "").strip(),
+        featured_lyrics=[
+            str(line).strip()
+            for line in (overrides.get("featured_lyrics") or [])
+            if str(line).strip()
+        ],
+        music_prompt=str(overrides.get("music_prompt") or "Custom audio uploaded via inbox.").strip(),
+        youtube_title=youtube_title,
+        description_hook=str(overrides.get("description_hook") or "").strip(),
+        hashtags=hashtags,
+        tags=tags,
+        seo_description=description,
+    )
 
 
 def require_env(name: str) -> str:
@@ -1253,12 +1457,27 @@ def main() -> int:
     music_prompt_template = load_prompt_file(MUSIC_PROMPT_PATH)
     description_template = load_prompt_file(DESCRIPTION_TEMPLATE_PATH)
     keywords_bank = load_keywords(KEYWORDS_PATH)
-    overrides = load_next_track_override(NEXT_TRACK_PATH)
-
+    next_track_overrides = load_next_track_override(NEXT_TRACK_PATH)
     cli_track_id = args.track_id.strip() or os.getenv("TRACK_ID", "").strip()
-    override_track_id = str(overrides.get("track_id") or "").strip()
+    override_track_id = str(next_track_overrides.get("track_id") or "").strip()
 
-    if cli_track_id and overrides:
+    inbox_audio_path: Path | None = None
+    inbox_sidecars: list[Path] = []
+    inbox_overrides: dict[str, Any] = {}
+    if not cli_track_id:
+        inbox_audio_path = find_next_inbox_audio(INBOX_DIR)
+        if inbox_audio_path:
+            inbox_overrides, inbox_sidecars = load_inbox_sidecar(inbox_audio_path)
+            logger.info(
+                "Detected inbox audio file: %s (sidecars: %s).",
+                inbox_audio_path,
+                ", ".join(p.name for p in inbox_sidecars) or "none",
+            )
+
+    # Merge next_track.json + inbox sidecar (inbox sidecar wins on overlapping keys).
+    used_next_track = bool(next_track_overrides)
+    overrides: dict[str, Any] = {**next_track_overrides}
+    if cli_track_id and next_track_overrides:
         cached_cli_plan = BUILD_DIR / f"{cli_track_id}.json"
         if override_track_id and override_track_id != cli_track_id:
             logger.info(
@@ -1269,6 +1488,7 @@ def main() -> int:
             )
             overrides = {}
             override_track_id = ""
+            used_next_track = False
         elif not override_track_id and cached_cli_plan.exists() and cached_cli_plan.stat().st_size > 0:
             logger.info(
                 "Ignoring %s while resuming cached track '%s'; leaving queue/next_track.json untouched.",
@@ -1276,11 +1496,21 @@ def main() -> int:
                 cli_track_id,
             )
             overrides = {}
+            used_next_track = False
+
+    if inbox_audio_path and inbox_overrides:
+        # Don't let an unrelated queued next_track.json hijack a mobile inbox upload with its own metadata.
+        if inbox_overrides.get("description") or inbox_overrides.get("youtube_title") or inbox_overrides.get("track_title"):
+            overrides = {**inbox_overrides}
+            used_next_track = False
+        else:
+            overrides = {**overrides, **inbox_overrides}
+
+    verbatim_description = str(overrides.get("description") or "").strip()
 
     if overrides:
         logger.info(
-            "Loaded one-shot overrides from %s (keys: %s).",
-            NEXT_TRACK_PATH,
+            "Active track overrides (keys: %s).",
             ", ".join(sorted(overrides.keys())),
         )
 
@@ -1291,11 +1521,15 @@ def main() -> int:
     if not args.skip_audio:
         youtube = build_youtube_client()
 
-    explicit_track_id = cli_track_id or override_track_id
+    inbox_track_id = ""
+    if inbox_audio_path:
+        inbox_track_id = str(overrides.get("track_id") or "").strip() or slugify_track_id(inbox_audio_path.stem)
+
+    explicit_track_id = cli_track_id or inbox_track_id or (override_track_id if used_next_track else "")
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
     reusing_plan = False
-    if explicit_track_id:
+    if explicit_track_id and not inbox_audio_path:
         cached_plan_path = BUILD_DIR / f"{explicit_track_id}.json"
         if cached_plan_path.exists() and cached_plan_path.stat().st_size > 0:
             plan = TrackPlan.model_validate_json(cached_plan_path.read_text(encoding="utf-8"))
@@ -1311,19 +1545,37 @@ def main() -> int:
             )
 
     if not reusing_plan:
-        comments = fetch_recent_comments(youtube, history, max_videos=3) if youtube else []
-        plan = generate_track_plan(
-            history=history,
-            comments=comments,
-            config=config,
-            lyrics_system_template=lyrics_system_template,
-            music_prompt_template=music_prompt_template,
-            description_template=description_template,
-            keywords_bank=keywords_bank,
-            overrides=overrides,
-        )
-        track_id = explicit_track_id or slugify_track_id(plan.youtube_title)
-        logger.info("Generated plan for track_id='%s' | title='%s'", track_id, plan.youtube_title)
+        if inbox_audio_path and verbatim_description:
+            track_id = explicit_track_id or slugify_track_id(inbox_audio_path.stem)
+            plan = build_direct_plan_from_overrides(overrides, inbox_audio_path.stem, config)
+            logger.info(
+                "Built direct plan from inbox sidecar for track_id='%s' | title='%s' (skipped Gemini).",
+                track_id,
+                plan.youtube_title,
+            )
+        else:
+            if inbox_audio_path and not overrides.get("track_title"):
+                overrides["track_title"] = _title_from_stem(inbox_audio_path.stem)
+            if youtube and config.fetch_comments:
+                comments = fetch_recent_comments(youtube, history, max_videos=3)
+            else:
+                comments = []
+                if youtube:
+                    logger.info("Comment fetching disabled (fetch_comments=false in config/channel.json).")
+            plan = generate_track_plan(
+                history=history,
+                comments=comments,
+                config=config,
+                lyrics_system_template=lyrics_system_template,
+                music_prompt_template=music_prompt_template,
+                description_template=description_template,
+                keywords_bank=keywords_bank,
+                overrides=overrides,
+            )
+            track_id = explicit_track_id or slugify_track_id(plan.youtube_title)
+            logger.info("Generated plan for track_id='%s' | title='%s'", track_id, plan.youtube_title)
+        if verbatim_description:
+            plan.seo_description = verbatim_description[:5000]
         plan_path = BUILD_DIR / f"{track_id}.json"
         plan_path.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
         logger.info("Saved track plan metadata to %s.", plan_path)
@@ -1332,14 +1584,18 @@ def main() -> int:
         print(plan.model_dump_json(indent=2))
         return 0
 
-    lyria_model = resolve_lyria_model(config)
-    wav_path = generate_audio_track(
-        track_id=track_id,
-        music_prompt=plan.music_prompt,
-        lyrics=plan.lyrics,
-        lyria_model=lyria_model,
-        output_path=BUILD_DIR / f"{track_id}.wav",
-    )
+    target_wav_path = BUILD_DIR / f"{track_id}.wav"
+    if inbox_audio_path:
+        wav_path = convert_audio_to_wav(inbox_audio_path, target_wav_path)
+    else:
+        lyria_model = resolve_lyria_model(config)
+        wav_path = generate_audio_track(
+            track_id=track_id,
+            music_prompt=plan.music_prompt,
+            lyrics=plan.lyrics,
+            lyria_model=lyria_model,
+            output_path=target_wav_path,
+        )
 
     audio_duration_sec = get_audio_duration_seconds(wav_path)
     if audio_duration_sec is not None:
@@ -1359,14 +1615,18 @@ def main() -> int:
             "Could not detect duration of %s; omitting timestamps from description.", wav_path
         )
 
-    plan.seo_description = format_youtube_description(
-        plan,
-        config=config,
-        description_template=description_template,
-        audio_duration_sec=audio_duration_sec,
-    )
+    if verbatim_description:
+        plan.seo_description = verbatim_description[:5000]
+        logger.info("Keeping verbatim custom description from sidecar/override.")
+    else:
+        plan.seo_description = format_youtube_description(
+            plan,
+            config=config,
+            description_template=description_template,
+            audio_duration_sec=audio_duration_sec,
+        )
     plan_path.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    logger.info("Updated %s with final duration-aware description.", plan_path)
+    logger.info("Updated %s with final description.", plan_path)
 
     cover_path = resolve_cover_path(config, overrides)
     mp4_path = BUILD_DIR / f"{track_id}.mp4"
@@ -1417,15 +1677,19 @@ def main() -> int:
         "tags": _sanitize_tags(plan.tags),
         "privacy_status": privacy_status,
         "contains_synthetic_media": contains_synthetic_media,
+        "source": "inbox" if inbox_audio_path else "generated",
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
     }
     history.append(entry)
     save_history(history, HISTORY_PATH)
     logger.info("Appended track %s to %s.", video_id, HISTORY_PATH)
 
-    if overrides:
+    if inbox_audio_path:
+        cleanup_inbox_files([inbox_audio_path, *inbox_sidecars])
+
+    if used_next_track and next_track_overrides:
         archive_and_clear_next_track(
-            override_data=overrides,
+            override_data=next_track_overrides,
             track_id=track_id,
             next_track_path=NEXT_TRACK_PATH,
             archive_dir=NEXT_TRACK_ARCHIVE_DIR,
