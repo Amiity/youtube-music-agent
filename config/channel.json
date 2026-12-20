@@ -17,6 +17,8 @@
   "contains_synthetic_media": true,
   "category_id": "10",
   "default_language": "hi",
+  "lyria_lyric_mode": "phonetic",
+  "vocal_diction_tag": "Clear Hindi vocal diction, authentic South Asian pronunciation, open vowels, smooth phrasing, no Western accent.",
   "fetch_comments": false,
   "min_duration_for_timestamps_sec": 45,
   "keywords_per_track_range": [3, 4],

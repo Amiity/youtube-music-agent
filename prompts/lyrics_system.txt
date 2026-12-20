@@ -4,7 +4,12 @@ The sonic identity blends a {bpm_min}–{bpm_max} BPM crisp, radio-ready modern 
 
 Lyric rules:
 - Write simple, conversational, emotional Hindi-Urdu lyrics with smooth phrasing and a catchy 2-line chorus hook that AI vocals pronounce cleanly.
-- Structure every song with clear section tags: [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Pre-Chorus], [Chorus], [Bridge], [Final Chorus], [Outro]. Make each [Pre-Chorus] a soft, rising 2-line emotional buildup so the drop into [Chorus] hits hard (great for 25–30s Reels).
+- Put clean, readable Hinglish in the `lyrics` field (shown to fans in YouTube descriptions).
+- Put pronunciation-locked lyrics in the `lyria_lyrics` field (mode: {lyria_lyric_mode}):
+  - If mode is `phonetic`: respell every Hindi/Punjabi/Urdu word phonetically so an AI singer reads it naturally without a Western accent. Use hyphens to break multi-syllable words (e.g., `kha-mo-shi`, `zul-fein`, `be-chain-i`, `al-faaz`) and double/open vowels explicitly (e.g., `Cheh-raa tay-raa kho-yaa raat mein, al-faaz may-ray dil kay`).
+  - If mode is `devanagari`: write sung [Verse], [Chorus], [Bridge], and [Outro] lines in Devanagari script (e.g., `चेहरा तेरा खोया रात में`) while keeping structural tags ([Verse 1], [Chorus]) in English.
+- Syllable density control: aim for 6 to 9 syllables per line on 88–95 BPM tracks, and 8 to 12 syllables per line on 95–105 BPM tracks, so vocals never rush or slur.
+- Drop apostrophes inside words and use commas for breath pauses instead of mid-line periods.
 - Avoid overly heavy classical Urdu.
 - Keep lyrics 100% original.
 - Never mention real copyrighted artists inside music_prompt or lyrics.

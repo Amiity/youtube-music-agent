@@ -105,6 +105,11 @@ class ChannelConfig(BaseModel):
     contains_synthetic_media: bool = True
     category_id: str = "10"
     default_language: str = "hi"
+    lyria_lyric_mode: str = "phonetic"
+    vocal_diction_tag: str = (
+        "Clear Hindi vocal diction, authentic South Asian pronunciation, "
+        "open vowels, smooth phrasing, no Western accent."
+    )
     fetch_comments: bool = False
     min_duration_for_timestamps_sec: float = 45.0
     keywords_per_track_range: tuple[int, int] = (3, 4)
@@ -155,10 +160,19 @@ class TrackPlan(BaseModel):
     lyrics: str = Field(
         description=(
             "Original, simple, conversational, emotional Hindi-Urdu indie-pop lyrics "
-            "with section tags: [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Pre-Chorus], "
-            "[Chorus], [Bridge], [Final Chorus], [Outro]. Keep each [Pre-Chorus] a soft, rising "
-            "2-line buildup and include a catchy 2-line chorus hook that AI vocals pronounce cleanly."
+            "with section tags like [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. "
+            "Include a catchy 2-line chorus hook in clean, readable Hinglish for fans."
         )
+    )
+    lyria_lyrics: str = Field(
+        default="",
+        description=(
+            "Pronunciation-locked version of the exact same lyrics formatted for Lyria AI vocals: "
+            "either phonetic respelling with hyphens and explicit long vowels (e.g., 'kha-mo-shi', "
+            "'Cheh-raa tay-raa kho-yaa raat mein') OR Devanagari script with English section tags, "
+            "depending on the requested lyria_lyric_mode. No apostrophes inside words; commas for "
+            "breath pauses instead of mid-line periods; 6-9 syllables/line for 88-95 BPM or 8-12 for 95-105 BPM."
+        ),
     )
     featured_lyrics: list[str] = Field(
         description="Exactly 4 poetic, memorable lines taken directly from the song lyrics."
@@ -396,12 +410,11 @@ def _build_scaled_timestamps(duration_sec: float) -> list[str]:
     max_start = max(1, int(duration_sec) - 1)
     sections = [
         (0.00, "Intro"),
-        (0.10, "Verse 1"),
-        (0.24, "Pre-Chorus"),
-        (0.32, "Chorus"),
+        (0.12, "Verse 1"),
+        (0.30, "Chorus"),
         (0.50, "Verse 2"),
         (0.68, "Bridge"),
-        (0.80, "Final Chorus & Outro"),
+        (0.82, "Final Chorus & Outro"),
     ]
     lines: list[str] = []
     last_sec = -1
@@ -862,15 +875,55 @@ def select_poetic_keywords(
     return random.sample(available, k=min(target, len(available)))
 
 
+def sanitize_lyria_lyrics(lyrics: str) -> str:
+    """Clean lyrics for clearer Lyria vocal pronunciation while keeping [Section] tags intact."""
+    cleaned_lines: list[str] = []
+    for raw_line in lyrics.splitlines():
+        line = raw_line.strip()
+        if not line:
+            cleaned_lines.append("")
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            cleaned_lines.append(line)
+            continue
+        # Remove apostrophes inside words (e.g., don't split syllables awkwardly).
+        line = re.sub(r"(?<=\w)['’`](?=\w)", "", line)
+        # Convert mid-line periods into commas for breath pauses (preserve trailing ellipses).
+        trailing_dots = ""
+        if line.endswith("..."):
+            trailing_dots = "..."
+            line = line[:-3]
+        elif line.endswith("."):
+            line = line[:-1]
+        line = re.sub(r"\.\s+", ", ", line)
+        line = re.sub(r"\s*,\s*,+", ", ", line)
+        line = re.sub(r"\s{2,}", " ", line).strip()
+        cleaned_lines.append(f"{line}{trailing_dots}")
+    return "\n".join(cleaned_lines).strip()
+
+
+def ensure_vocal_diction_tag(music_prompt: str, diction_tag: str) -> str:
+    """Append explicit Hindi/South Asian vocal diction cues if not already present."""
+    prompt = music_prompt.strip()
+    tag = diction_tag.strip()
+    if not tag:
+        return prompt
+    if "no western accent" in prompt.lower() or "clear hindi vocal diction" in prompt.lower():
+        return prompt
+    if not prompt:
+        return tag
+    return f"{prompt.rstrip('. ')}. {tag}"
+
+
 def ensure_music_prompt_style(plan: TrackPlan, config: ChannelConfig) -> str:
-    """Ensure auto-generated Lyria prompts specify BPM without overriding external prompt files."""
+    """Ensure auto-generated Lyria prompts specify BPM and vocal diction cues."""
     prompt = plan.music_prompt.strip()
     bpm_min, bpm_max = config.bpm_range
     if not prompt:
-        return f"{bpm_min}–{bpm_max} BPM modern Hindi indie-pop and contemporary pop-R&B."
-    if not re.search(r"\b\d{2,3}\s*bpm\b", prompt, flags=re.IGNORECASE):
-        return f"{prompt.rstrip('. ')}. Tempo: {bpm_min}–{bpm_max} BPM."
-    return prompt
+        prompt = f"{bpm_min}–{bpm_max} BPM modern Hindi indie-pop and contemporary pop-R&B."
+    elif not re.search(r"\b\d{2,3}\s*bpm\b", prompt, flags=re.IGNORECASE):
+        prompt = f"{prompt.rstrip('. ')}. Tempo: {bpm_min}–{bpm_max} BPM."
+    return ensure_vocal_diction_tag(prompt, config.vocal_diction_tag)
 
 
 def _apply_plan_overrides(plan: TrackPlan, overrides: dict[str, Any]) -> TrackPlan:
@@ -887,6 +940,8 @@ def _apply_plan_overrides(plan: TrackPlan, overrides: dict[str, Any]) -> TrackPl
         plan.mood = str(overrides["mood"]).strip()
     if overrides.get("lyrics"):
         plan.lyrics = str(overrides["lyrics"]).strip()
+    if overrides.get("lyria_lyrics"):
+        plan.lyria_lyrics = str(overrides["lyria_lyrics"]).strip()
     if overrides.get("featured_lyrics"):
         plan.featured_lyrics = [str(line).strip() for line in overrides["featured_lyrics"] if str(line).strip()]
     if overrides.get("music_prompt"):
@@ -936,6 +991,12 @@ def generate_track_plan(
         ", ".join(chosen_keywords),
     )
 
+    lyria_lyric_mode = str(
+        overrides.get("lyria_lyric_mode") or config.lyria_lyric_mode or "phonetic"
+    ).strip().lower()
+    if lyria_lyric_mode not in {"phonetic", "devanagari"}:
+        lyria_lyric_mode = "phonetic"
+
     system_instruction = _render_template(
         lyrics_system_template,
         {
@@ -943,6 +1004,7 @@ def generate_track_plan(
             "bpm_min": bpm_min,
             "bpm_max": bpm_max,
             "genre": selected_genre,
+            "lyria_lyric_mode": lyria_lyric_mode,
         },
     )
 
@@ -1004,8 +1066,12 @@ def generate_track_plan(
         f"- genre: '{selected_genre}' (unless overridden above).\n"
         f"- tempo_bpm: integer strictly within {bpm_min}–{bpm_max} (unless overridden above).\n"
         "- mood: crisp mood description (3-6 words).\n"
-        "- lyrics: simple, conversational, emotional Hindi-Urdu lyrics incorporating all "
-        "selected keywords naturally, with a catchy, clean-to-pronounce 2-line hook in [Chorus].\n"
+        "- lyrics: clean, readable Hinglish lyrics incorporating all selected keywords naturally, "
+        "with a catchy 2-line hook in [Chorus] (6-9 syllables/line for 88-95 BPM, 8-12 for 95-105 BPM).\n"
+        f"- lyria_lyrics: exact same song formatted for Lyria AI vocals in '{lyria_lyric_mode}' mode "
+        "(phonetic respelling with hyphens & open vowels like 'Cheh-raa tay-raa kho-yaa raat mein, "
+        "al-faaz may-ray dil kay' OR Devanagari script with English [Verse]/[Chorus] tags; "
+        "no apostrophes inside words, commas for mid-line pauses).\n"
         "- featured_lyrics: exactly 4 poetic lines lifted directly from lyrics.\n"
         f"- description_hook: fresh 2-3 sentence opening hook starting with: "
         f"\"Listen to \\\"{{track_title}}\\\" by {config.channel_name} — a smooth, dreamy romantic "
@@ -1069,6 +1135,13 @@ def generate_track_plan(
 
     plan.keywords = chosen_keywords
     plan = _apply_plan_overrides(plan, overrides)
+    if overrides.get("lyria_lyrics"):
+        plan.lyria_lyrics = sanitize_lyria_lyrics(plan.lyria_lyrics)
+    elif plan.lyria_lyrics:
+        plan.lyria_lyrics = sanitize_lyria_lyrics(plan.lyria_lyrics)
+    else:
+        plan.lyria_lyrics = sanitize_lyria_lyrics(plan.lyrics)
+
     if not overrides.get("music_prompt"):
         plan.music_prompt = ensure_music_prompt_style(plan, config)
     plan.seo_description = format_youtube_description(
@@ -1591,10 +1664,12 @@ def main() -> int:
         wav_path = convert_audio_to_wav(inbox_audio_path, target_wav_path)
     else:
         lyria_model = resolve_lyria_model(config)
+        lyria_prompt = ensure_vocal_diction_tag(plan.music_prompt, config.vocal_diction_tag)
+        lyria_lyrics_input = sanitize_lyria_lyrics(plan.lyria_lyrics or plan.lyrics)
         wav_path = generate_audio_track(
             track_id=track_id,
-            music_prompt=plan.music_prompt,
-            lyrics=plan.lyrics,
+            music_prompt=lyria_prompt,
+            lyrics=lyria_lyrics_input,
             lyria_model=lyria_model,
             output_path=target_wav_path,
         )
