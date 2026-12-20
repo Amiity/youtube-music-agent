@@ -661,9 +661,24 @@ def convert_audio_to_wav(source_path: Path, output_wav_path: Path) -> Path:
     """Convert any inbox audio file (.mp3/.m4a/.wav/etc.) into 48 kHz stereo PCM WAV."""
     output_wav_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_wav = output_wav_path.with_suffix(".tmp.wav")
+    size = source_path.stat().st_size
+    head = source_path.read_bytes()[:64]
+    if head.startswith(b"version https://git-lfs.github.com"):
+        raise RuntimeError(
+            f"Inbox file '{source_path.name}' is a Git LFS pointer ({size} bytes), not raw audio. "
+            "Upload the actual MP3 directly (under 25 MB) without Git LFS."
+        )
+    if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
+        raise RuntimeError(
+            f"Inbox file '{source_path.name}' looks like an HTML web page ({size} bytes), not an MP3."
+        )
     cmd = [
         "ffmpeg",
         "-y",
+        "-analyzeduration",
+        "10M",
+        "-probesize",
+        "10M",
         "-i",
         str(source_path),
         "-vn",
@@ -675,13 +690,15 @@ def convert_audio_to_wav(source_path: Path, output_wav_path: Path) -> Path:
         "pcm_s16le",
         str(tmp_wav),
     ]
-    logger.info("Converting inbox audio %s -> %s...", source_path.name, output_wav_path)
+    logger.info("Converting inbox audio %s (%d bytes) -> %s...", source_path.name, size, output_wav_path)
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         if tmp_wav.exists():
             tmp_wav.unlink(missing_ok=True)
+        head_hex = head[:24].hex(" ")
         raise RuntimeError(
-            f"ffmpeg failed converting {source_path}:\n{result.stderr[-2000:]}"
+            f"ffmpeg failed converting {source_path} ({size} bytes, head={head_hex}):\n"
+            f"{result.stderr[-2000:]}"
         )
     tmp_wav.replace(output_wav_path)
     logger.info("Converted audio saved to %s (%d bytes).", output_wav_path, output_wav_path.stat().st_size)
