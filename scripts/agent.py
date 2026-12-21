@@ -63,6 +63,7 @@ CHANNEL_CONFIG_PATH = ROOT_DIR / "config" / "channel.json"
 LYRICS_SYSTEM_PROMPT_PATH = ROOT_DIR / "prompts" / "lyrics_system.txt"
 MUSIC_PROMPT_PATH = ROOT_DIR / "prompts" / "music_prompt.txt"
 DESCRIPTION_TEMPLATE_PATH = ROOT_DIR / "prompts" / "description_template.txt"
+COVER_PROMPT_PATH = ROOT_DIR / "prompts" / "cover_prompt.txt"
 KEYWORDS_PATH = ROOT_DIR / "data" / "keywords.json"
 HISTORY_PATH = ROOT_DIR / "queue" / "history.json"
 NEXT_TRACK_PATH = ROOT_DIR / "queue" / "next_track.json"
@@ -98,6 +99,17 @@ class ChannelConfig(BaseModel):
         default_factory=lambda: ["Hindi Indie-Pop / Modern Lo-Fi R&B"]
     )
     cover_image: str = "assets/cover_base.png"
+    generate_cover_per_track: bool = False
+    image_model: str = "gemini-nano-banana-3"
+    image_size: str = "2K"
+    enable_visualizer: bool = True
+    visualizer_style: str = "waves"
+    upload_generated_thumbnail: bool = True
+    cover_scenes: list[str] = Field(
+        default_factory=lambda: [
+            "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk"
+        ]
+    )
     canvas_width: int = 1920
     canvas_height: int = 1080
     canvas_bg_hex: str = "#F6F2E9"
@@ -1232,6 +1244,184 @@ def generate_audio_track(
 
 VIDEO_COVER_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 GIF_COVER_EXTENSIONS = {".gif"}
+VALID_VISUALIZER_STYLES = {"waves", "spectrum", "both"}
+MAX_THUMBNAIL_BYTES = 1_950_000  # Stay safely under YouTube's 2 MB limit.
+
+
+def select_cover_scene(
+    config: ChannelConfig,
+    history: list[dict[str, Any]],
+    overrides: dict[str, Any],
+) -> str:
+    """Pick a random approved cover scene, avoiding the most recent upload's scene."""
+    if overrides.get("cover_scene"):
+        return str(overrides["cover_scene"]).strip()
+    scenes = [s.strip() for s in config.cover_scenes if s.strip()]
+    if not scenes:
+        return "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk"
+    last_scene = ""
+    for entry in reversed(history):
+        if entry.get("cover_scene"):
+            last_scene = str(entry["cover_scene"]).strip()
+            break
+    available = [s for s in scenes if s != last_scene] or scenes
+    return random.choice(available)
+
+
+def generate_cover_image(
+    track_id: str,
+    plan: TrackPlan,
+    config: ChannelConfig,
+    cover_prompt_template: str,
+    scene: str,
+    output_path: Path | None = None,
+) -> Path:
+    """Generate a unique 16:9 cover image via Nano Banana (skipped if cached)."""
+    cover_path = output_path or (BUILD_DIR / f"{track_id}_cover.jpg")
+    cover_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if cover_path.exists() and cover_path.stat().st_size > 0:
+        logger.info(
+            "Cover image already exists at %s (%d bytes); skipping image generation.",
+            cover_path,
+            cover_path.stat().st_size,
+        )
+        return cover_path
+
+    api_key = require_env("GEMINI_API_KEY")
+    image_model = os.getenv("IMAGE_MODEL", "").strip() or config.image_model
+    image_size = os.getenv("IMAGE_SIZE", "").strip() or config.image_size
+
+    prompt = _render_template(
+        cover_prompt_template,
+        {
+            "scene": scene.rstrip("."),
+            "SCENE": scene.rstrip("."),
+            "channel_name": config.channel_name,
+            "track_title": plan.track_title,
+            "mood": plan.mood,
+            "genre": plan.genre,
+            "theme": plan.theme,
+        },
+    )
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(api_version="v1beta", timeout=180_000),
+    )
+
+    logger.info(
+        "Generating 16:9 cover image for '%s' with model '%s' (size=%s)...",
+        track_id,
+        image_model,
+        image_size,
+    )
+    interaction = client.interactions.create(
+        model=image_model,
+        input=prompt,
+        response_format={
+            "type": "image",
+            "mime_type": "image/jpeg",
+            "aspect_ratio": "16:9",
+            "image_size": image_size,
+        },
+    )
+
+    generated_image = getattr(interaction, "output_image", None)
+    if not generated_image or not getattr(generated_image, "data", None):
+        raise RuntimeError(
+            f"Image model '{image_model}' did not return image data for track {track_id}."
+        )
+
+    raw_data = generated_image.data
+    img_bytes = base64.b64decode(raw_data) if isinstance(raw_data, str) else bytes(raw_data)
+    if not img_bytes:
+        raise RuntimeError(f"Decoded image payload was empty for track {track_id}.")
+
+    tmp_path = cover_path.with_suffix(".tmp.jpg")
+    tmp_path.write_bytes(img_bytes)
+    tmp_path.replace(cover_path)
+    logger.info("Saved generated cover image to %s (%d bytes).", cover_path, len(img_bytes))
+    return cover_path
+
+
+def _prepare_thumbnail_file(image_path: Path) -> Path:
+    """Ensure thumbnail is a JPEG under YouTube's 2 MB limit (1280x720)."""
+    if image_path.suffix.lower() in {".jpg", ".jpeg"} and image_path.stat().st_size <= MAX_THUMBNAIL_BYTES:
+        return image_path
+    thumb_path = image_path.with_name(f"{image_path.stem}_thumb.jpg")
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(image_path),
+        "-vf",
+        "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black",
+        "-q:v",
+        "3",
+        str(thumb_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed preparing thumbnail: {res.stderr[-1000:]}")
+    return thumb_path
+
+
+def upload_thumbnail(youtube: Any, video_id: str, image_path: Path) -> None:
+    """Upload a custom YouTube thumbnail (best-effort; never fails the main video upload)."""
+    try:
+        ready_path = _prepare_thumbnail_file(image_path)
+        media = MediaFileUpload(str(ready_path), mimetype="image/jpeg", resumable=False)
+        youtube.thumbnails().set(videoId=video_id, media_body=media).execute()
+        logger.info("Uploaded custom thumbnail for video %s from %s.", video_id, ready_path)
+    except Exception as exc:
+        logger.warning("Skipping custom thumbnail upload for %s: %s", video_id, exc)
+
+
+def _build_visualizer_filter(
+    style: str,
+    w: int,
+    h: int,
+    bg_hex: str,
+    fps: int = 30,
+) -> str:
+    """Build an ffmpeg filter_complex combining a still cover with a live audio synthesizer."""
+    viz_w = min(1320, int(w * 0.68))
+    wave_color = bg_hex.replace("#", "0x")
+    style = style if style in VALID_VISUALIZER_STYLES else "waves"
+
+    base_video = (
+        f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"setsar=1,format=rgba[fg];"
+        f"color=c={wave_color}:s={w}x{h}:r={fps}[bg];"
+        f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1[base];"
+    )
+
+    if style == "spectrum":
+        return (
+            f"{base_video}"
+            f"[1:a]aresample=48000,asplit=2[aout][aviz];"
+            f"[aviz]showfreqs=s={viz_w}x170:mode=bar:ascale=cbrt:fscale=log:"
+            f"colors={wave_color}|0xC7A6FF:win_size=2048[spec];"
+            f"[base][spec]overlay=(W-w)/2:H-210:format=auto,fps={fps},format=yuv420p[v]"
+        )
+    if style == "both":
+        return (
+            f"{base_video}"
+            f"[1:a]aresample=48000,asplit=3[aout][aspec][awave];"
+            f"[aspec]showfreqs=s={viz_w}x170:mode=bar:ascale=cbrt:fscale=log:"
+            f"colors=0xC7A6FF@0.6|{wave_color}@0.7:win_size=2048[spec];"
+            f"[awave]showwaves=s={viz_w}x130:mode=cline:rate={fps}:colors={wave_color}:scale=sqrt[wave];"
+            f"[base][spec]overlay=(W-w)/2:H-210:format=auto[tmp];"
+            f"[tmp][wave]overlay=(W-w)/2:H-190:format=auto,fps={fps},format=yuv420p[v]"
+        )
+    # Default: crisp glowing center-line waveform (no hard box edge).
+    return (
+        f"{base_video}"
+        f"[1:a]aresample=48000,asplit=2[aout][awave];"
+        f"[awave]showwaves=s={viz_w}x150:mode=cline:rate={fps}:colors={wave_color}:scale=sqrt[wave];"
+        f"[base][wave]overlay=(W-w)/2:H-200:format=auto,fps={fps},format=yuv420p[v]"
+    )
 
 
 def render_video(
@@ -1345,51 +1535,111 @@ def render_video(
         ]
         mode = "animated GIF"
     else:
-        filter_complex = (
-            f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-            f"setsar=1,format=rgba[fg];"
-            f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=2[bg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
+        viz_override = os.getenv("ENABLE_VISUALIZER", "").strip().lower()
+        use_visualizer = (
+            viz_override in {"1", "true", "yes"}
+            if viz_override in {"1", "true", "yes", "0", "false", "no"}
+            else config.enable_visualizer
         )
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-loop",
-            "1",
-            "-framerate",
-            "2",
-            "-i",
-            str(cover_path),
-            "-i",
-            str(wav_path),
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[v]",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-tune",
-            "stillimage",
-            "-preset",
-            "medium",
-            "-crf",
-            "20",
-            "-r",
-            "2",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "320k",
-            "-ar",
-            "48000",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(tmp_mp4_path),
-        ]
-        mode = "still image"
+        if use_visualizer:
+            fps = 30
+            viz_style = (
+                os.getenv("VISUALIZER_STYLE", "").strip().lower()
+                or config.visualizer_style.strip().lower()
+            )
+            filter_complex = _build_visualizer_filter(
+                style=viz_style,
+                w=w,
+                h=h,
+                bg_hex=config.canvas_bg_hex,
+                fps=fps,
+            )
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-loop",
+                "1",
+                "-framerate",
+                str(fps),
+                "-i",
+                str(cover_path),
+                "-i",
+                str(wav_path),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[v]",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "21",
+                "-pix_fmt",
+                "yuv420p",
+                "-color_range",
+                "tv",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "320k",
+                "-ar",
+                "48000",
+                *duration_args,
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(tmp_mp4_path),
+            ]
+            mode = f"still image + {viz_style if viz_style in VALID_VISUALIZER_STYLES else 'waves'} synthesizer"
+        else:
+            filter_complex = (
+                f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"setsar=1,format=rgba[fg];"
+                f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=2[bg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
+            )
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-loop",
+                "1",
+                "-framerate",
+                "2",
+                "-i",
+                str(cover_path),
+                "-i",
+                str(wav_path),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[v]",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-tune",
+                "stillimage",
+                "-preset",
+                "medium",
+                "-crf",
+                "20",
+                "-r",
+                "2",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "320k",
+                "-ar",
+                "48000",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(tmp_mp4_path),
+            ]
+            mode = "still image"
 
     logger.info("Rendering video to %s with ffmpeg (%s: %s)...", output_mp4_path, mode, cover_path)
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -1723,6 +1973,38 @@ def main() -> int:
     logger.info("Updated %s with final description.", plan_path)
 
     cover_path = resolve_cover_path(config, overrides)
+    generated_cover_path: Path | None = None
+    selected_cover_scene = ""
+
+    env_gen_cover = os.getenv("GENERATE_COVER_PER_TRACK", "").strip().lower()
+    if env_gen_cover in {"1", "true", "yes", "0", "false", "no"}:
+        want_generated_cover = env_gen_cover in {"1", "true", "yes"}
+    elif "generate_cover_per_track" in overrides:
+        want_generated_cover = bool(overrides["generate_cover_per_track"])
+    else:
+        want_generated_cover = config.generate_cover_per_track
+
+    if want_generated_cover and not overrides.get("cover_image"):
+        try:
+            cover_prompt_template = load_prompt_file(COVER_PROMPT_PATH)
+            selected_cover_scene = select_cover_scene(config, history, overrides)
+            logger.info("Selected cover scene: %s", selected_cover_scene)
+            generated_cover_path = generate_cover_image(
+                track_id=track_id,
+                plan=plan,
+                config=config,
+                cover_prompt_template=cover_prompt_template,
+                scene=selected_cover_scene,
+                output_path=BUILD_DIR / f"{track_id}_cover.jpg",
+            )
+            cover_path = generated_cover_path
+        except Exception as exc:
+            logger.warning(
+                "Per-track cover generation failed (%s); falling back to %s.",
+                exc,
+                cover_path,
+            )
+
     mp4_path = BUILD_DIR / f"{track_id}.mp4"
     if explicit_track_id and mp4_path.exists() and mp4_path.stat().st_size > 0:
         logger.info(
@@ -1759,6 +2041,13 @@ def main() -> int:
     )
     video_id = upload_response["id"]
 
+    if (
+        generated_cover_path
+        and generated_cover_path.exists()
+        and config.upload_generated_thumbnail
+    ):
+        upload_thumbnail(youtube, video_id, generated_cover_path)
+
     entry = {
         "id": track_id,
         "video_id": video_id,
@@ -1771,6 +2060,7 @@ def main() -> int:
         "tags": _sanitize_tags(plan.tags),
         "privacy_status": privacy_status,
         "contains_synthetic_media": contains_synthetic_media,
+        "cover_scene": selected_cover_scene,
         "source": "inbox" if inbox_audio_path else "generated",
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
     }

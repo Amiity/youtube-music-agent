@@ -10,6 +10,19 @@
     "Atmospheric Modern Hindi Pop"
   ],
   "cover_image": "assets/cover_base.MP4",
+  "generate_cover_per_track": true,
+  "image_model": "gemini-nano-banana-3",
+  "image_size": "2K",
+  "enable_visualizer": true,
+  "visualizer_style": "waves",
+  "upload_generated_thumbnail": true,
+  "cover_scenes": [
+    "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk",
+    "Stationary driver-seat view looking out through a rain-covered car windshield onto an empty wet midnight highway with glowing streetlights",
+    "View through a steamed-up café window during a night rainstorm, glowing warm Edison bulbs reflecting on wet pavement outside",
+    "Moody rooftop balcony at night in gentle rain, wet concrete reflections, distant out-of-focus city apartment lights in warm amber and blue",
+    "Looking out a rain-streaked night train window at passing blurred golden station lights and dark misty trees"
+  ],
   "canvas_width": 1920,
   "canvas_height": 1080,
   "canvas_bg_hex": "#F6F2E9",

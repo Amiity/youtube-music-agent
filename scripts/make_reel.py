@@ -45,7 +45,13 @@ def load_channel_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def resolve_cover_path(config: dict[str, Any]) -> Path:
+def resolve_cover_path(config: dict[str, Any], track_id: str = "") -> Path:
+    # Prefer the track's own generated cover image if present so YT + Reel match visually.
+    if track_id:
+        for ext in (".jpg", ".jpeg", ".png"):
+            candidate = BUILD_DIR / f"{track_id}_cover{ext}"
+            if candidate.exists() and candidate.stat().st_size > 0:
+                return candidate
     raw = str(config.get("cover_image") or "assets/cover_base.MP4").strip()
     p = Path(raw).expanduser()
     return p if p.is_absolute() else (ROOT_DIR / p)
@@ -370,10 +376,10 @@ def main() -> int:
     args = parse_args()
 
     config = load_channel_config()
-    cover_path = resolve_cover_path(config)
     channel_name = str(config.get("channel_name") or "Amyai").strip()
 
     track_id = args.track_id.strip() or find_latest_track_id()
+    cover_path = resolve_cover_path(config, track_id=track_id)
     wav_path = BUILD_DIR / f"{track_id}.wav"
     plan_path = BUILD_DIR / f"{track_id}.json"
     reel_path = BUILD_DIR / f"{track_id}_reel.mp4"
