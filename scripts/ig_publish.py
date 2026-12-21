@@ -17,6 +17,7 @@ Required environment variables:
 
 Optional environment variables:
     IG_GRAPH_API_VERSION  Default: v27.0
+    IG_AI_GENERATED       Override AI info label ("true"/"false"); defaults to config/channel.json contains_synthetic_media (true)
     REEL_PUBLIC_URL       Direct public HTTPS URL to the Reel MP4 (skips GitHub Release upload)
     GITHUB_TOKEN          Used to create/delete a temporary GitHub Release asset
     GITHUB_REPOSITORY     owner/repo (set automatically in GitHub Actions)
@@ -46,6 +47,7 @@ except ImportError:
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 BUILD_DIR = ROOT_DIR / "build"
+CONFIG_PATH = ROOT_DIR / "config" / "channel.json"
 
 DEFAULT_GRAPH_VERSION = "v27.0"
 POLL_INTERVAL_SECONDS = 5
@@ -190,12 +192,30 @@ class TempGitHubRelease:
             logger.warning("Failed to delete temporary tag %s: %s", self.tag, cleanup_exc)
 
 
+def load_is_ai_generated(config_path: Path = CONFIG_PATH) -> bool:
+    """Resolve whether to set Instagram's is_ai_generated ('AI info') label."""
+    env_val = os.getenv("IG_AI_GENERATED", "").strip().lower()
+    if env_val in {"true", "1", "yes", "on"}:
+        return True
+    if env_val in {"false", "0", "no", "off"}:
+        return False
+    if config_path.exists():
+        try:
+            cfg = json.loads(config_path.read_text(encoding="utf-8"))
+            if "contains_synthetic_media" in cfg:
+                return bool(cfg["contains_synthetic_media"])
+        except Exception as exc:
+            logger.warning("Could not read %s for contains_synthetic_media: %s", config_path, exc)
+    return True
+
+
 def publish_reel_to_instagram(
     ig_user_id: str,
     access_token: str,
     video_url: str,
     caption: str,
     api_version: str = DEFAULT_GRAPH_VERSION,
+    is_ai_generated: bool = True,
 ) -> dict[str, Any]:
     """Create, poll, and publish an Instagram Reel via graph.facebook.com."""
     base = f"https://graph.facebook.com/{api_version}"
@@ -206,11 +226,17 @@ def publish_reel_to_instagram(
             "video_url": video_url,
             "caption": caption,
             "share_to_feed": "true",
+            "is_ai_generated": "true" if is_ai_generated else "false",
             "access_token": access_token,
         }
     ).encode("utf-8")
 
-    logger.info("Creating Instagram Reel container on %s/%s/media...", base, ig_user_id)
+    logger.info(
+        "Creating Instagram Reel container on %s/%s/media (is_ai_generated=%s)...",
+        base,
+        ig_user_id,
+        str(is_ai_generated).lower(),
+    )
     _, created = _http_json(
         "POST",
         f"{base}/{ig_user_id}/media",
@@ -312,14 +338,27 @@ def main() -> int:
         raise FileNotFoundError(f"Reel MP4 not found: {reel_path}")
 
     caption = load_caption(caption_path)
+    is_ai_generated = load_is_ai_generated()
     if args.dry_run:
-        logger.info("Dry-run: would publish %s (API %s).", reel_path, api_version)
+        logger.info(
+            "Dry-run: would publish %s (API %s, is_ai_generated=%s).",
+            reel_path,
+            api_version,
+            str(is_ai_generated).lower(),
+        )
         print("\n--- Cleaned Instagram Caption ---\n" + caption)
         return 0
 
     external_url = args.video_url.strip() or os.getenv("REEL_PUBLIC_URL", "").strip()
     if external_url:
-        publish_reel_to_instagram(ig_user_id, ig_access_token, external_url, caption, api_version)
+        publish_reel_to_instagram(
+            ig_user_id,
+            ig_access_token,
+            external_url,
+            caption,
+            api_version,
+            is_ai_generated=is_ai_generated,
+        )
         return 0
 
     github_token = os.getenv("GITHUB_TOKEN", "").strip()
@@ -333,7 +372,14 @@ def main() -> int:
     run_id = os.getenv("GITHUB_RUN_ID", str(int(time.time())))
     temp_tag = f"ig-tmp-{track_id[:24]}-{run_id}"
     with TempGitHubRelease(github_repo, github_token, reel_path, temp_tag) as public_url:
-        publish_reel_to_instagram(ig_user_id, ig_access_token, public_url, caption, api_version)
+        publish_reel_to_instagram(
+            ig_user_id,
+            ig_access_token,
+            public_url,
+            caption,
+            api_version,
+            is_ai_generated=is_ai_generated,
+        )
 
     return 0
 

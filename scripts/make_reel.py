@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import math
+import re
 import struct
 import subprocess
 import sys
@@ -222,11 +223,31 @@ def build_reel_caption(
     title = (plan or {}).get("track_title") or "New Track"
     featured = (plan or {}).get("featured_lyrics") or []
     hook_lines = [str(line).strip() for line in featured[:2] if str(line).strip()]
-    hashtags_raw = (plan or {}).get("hashtags") or [f"#{channel_name}", "#HindiIndiePop", "#IndiePopIndia"]
-    tags = [h if h.startswith("#") else f"#{h}" for h in hashtags_raw]
-    for extra in ("#ReelsIndia", "#HindiMusic"):
-        if extra.lower() not in {t.lower() for t in tags} and len(tags) < 12:
-            tags.append(extra)
+    hashtags_raw = (plan or {}).get("hashtags") or []
+    tags: list[str] = []
+    seen_tags: set[str] = set()
+    for raw in hashtags_raw:
+        cleaned = str(raw).strip()
+        if not cleaned:
+            continue
+        tag = cleaned if cleaned.startswith("#") else f"#{cleaned}"
+        if len(tag) <= 1 or tag.lower() in seen_tags:
+            continue
+        seen_tags.add(tag.lower())
+        tags.append(tag)
+        if len(tags) >= 4:
+            break
+
+    # Guarantee 3-4 hashtags even when the track plan provides fewer.
+    if len(tags) < 3:
+        channel_tag = f"#{re.sub(r'[^A-Za-z0-9_]+', '', channel_name)}" if channel_name else ""
+        for fallback in (channel_tag, "#HindiIndiePop", "#LofiLoveSong", "#ReelsIndia"):
+            if len(fallback) <= 1 or fallback.lower() in seen_tags:
+                continue
+            seen_tags.add(fallback.lower())
+            tags.append(fallback)
+            if len(tags) >= 4:
+                break
 
     parts = []
     if hook_lines:
