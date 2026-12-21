@@ -9,20 +9,50 @@
     "Bouncy Hindi Pop-R&B",
     "Atmospheric Modern Hindi Pop"
   ],
-  "cover_image": "assets/cover_base.MP4",
+  "cover_image": "assets/cover_base.mp4",
+  "logo_image": "assets/amyai_logo.png",
+  "logo_size_px": 140,
+  "logo_margin_px": 40,
   "generate_cover_per_track": true,
   "image_model": "gemini-nano-banana-3",
   "image_size": "2K",
   "enable_visualizer": true,
-  "visualizer_style": "waves",
+  "visualizer_style": "aura",
+  "visualizer_palette": "neon",
   "upload_generated_thumbnail": true,
-  "cover_scenes": [
-    "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk",
-    "Stationary driver-seat view looking out through a rain-covered car windshield onto an empty wet midnight highway with glowing streetlights",
-    "View through a steamed-up café window during a night rainstorm, glowing warm Edison bulbs reflecting on wet pavement outside",
-    "Moody rooftop balcony at night in gentle rain, wet concrete reflections, distant out-of-focus city apartment lights in warm amber and blue",
-    "Looking out a rain-streaked night train window at passing blurred golden station lights and dark misty trees"
-  ],
+  "cover_scenes": {
+    "Rainy & Atmospheric": [
+      "A wide view of a rainy apartment overlooking a distant midnight city skyline with warm glowing windows.",
+      "A wide cinematic view of an empty wet highway with distant golden streetlights and dark mountains.",
+      "A wide Japanese city street at midnight, traditional glowing lanterns, wet pavement and distant buildings.",
+      "A rooftop terrace overlooking a vast glowing city skyline under a deep blue rainy evening sky.",
+      "A wide cinematic view of an empty railway station at night, rain falling over the platforms, distant tracks and warm amber station lights.",
+      "A wide view of a quiet European street during midnight rainfall, historic buildings, glowing windows and reflective cobblestone roads."
+    ],
+    "Dreamy & Futuristic": [
+      "A vast futuristic city skyline at twilight, glowing architectural structures, atmospheric purple and blue lighting and distant towers.",
+      "A futuristic space observatory overlooking Earth through enormous panoramic windows, distant stars and soft blue illumination.",
+      "A wide futuristic highway passing through a glowing neon city at night, distant skyscrapers and reflective roads.",
+      "A dreamlike landscape of floating islands above enormous clouds, distant mountains and a glowing horizon.",
+      "A futuristic coastal city at night, illuminated buildings, a vast ocean and glowing reflections."
+    ],
+    "Nature & Peaceful": [
+      "A wide mountain lake beneath a beautiful star-filled night sky, distant mountain silhouettes reflected in still water.",
+      "A dramatic coastal lighthouse standing on a rocky cliff during a storm, expansive ocean and distant horizon.",
+      "A vast green forest valley covered in gentle morning mist, layered mountain scenery and soft golden sunlight.",
+      "An expansive desert landscape under a giant glowing moon, distant dunes and a deep blue night sky.",
+      "A peaceful mountain cabin beside a calm lake, surrounding pine forests and distant snow-covered mountains.",
+      "A wide waterfall deep inside a lush tropical forest, surrounding vegetation, atmospheric mist and natural sunlight."
+    ],
+    "Cozy & Nostalgic": [
+      "A spacious cozy cabin interior with a large rain-covered window overlooking a forest at night.",
+      "A wide cinematic view of an expansive vintage library with tall wooden bookshelves, warm table lamps and large rainy windows.",
+      "A nostalgic old European town street at dusk, historic buildings, warm glowing windows and wet cobblestone roads.",
+      "A vintage train compartment with comfortable seating, wooden interiors and a large window overlooking rainy countryside at night.",
+      "A cozy old-fashioned coffee shop at night, warm amber lighting, large windows overlooking a rainy street and inviting atmosphere.",
+      "A nostalgic countryside house at twilight, warm glowing windows, surrounding gardens and distant hills."
+    ]
+  },
   "canvas_width": 1920,
   "canvas_height": 1080,
   "canvas_bg_hex": "#F6F2E9",

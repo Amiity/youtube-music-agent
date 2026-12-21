@@ -57,6 +57,15 @@ def resolve_cover_path(config: dict[str, Any], track_id: str = "") -> Path:
     return p if p.is_absolute() else (ROOT_DIR / p)
 
 
+def resolve_logo_path(config: dict[str, Any]) -> Path | None:
+    raw = str(config.get("logo_image") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    resolved = p if p.is_absolute() else (ROOT_DIR / p)
+    return resolved if resolved.exists() else None
+
+
 def find_latest_track_id(build_dir: Path = BUILD_DIR) -> str:
     wavs = sorted(
         build_dir.glob("*.wav"),
@@ -240,8 +249,11 @@ def render_reel_mp4(
     clip_sec: int,
     output_mp4: Path,
     show_waveform: bool = True,
+    logo_path: Path | None = None,
+    logo_size: int = 130,
+    logo_margin: int = 36,
 ) -> Path:
-    """Render a 1080x1920 vertical Reel with ambient blurred backdrop, crisp centerpiece & live waveform."""
+    """Render a 1080x1920 vertical Reel with ambient blurred backdrop, crisp centerpiece, waveform & logo."""
     if not cover_path.exists():
         raise FileNotFoundError(f"Cover asset not found: {cover_path}")
     if not wav_path.exists():
@@ -258,12 +270,29 @@ def render_reel_mp4(
     else:
         cover_input_args = ["-loop", "1", "-framerate", str(REEL_FPS), "-i", str(cover_path)]
 
+    # Skip overlaying logo on looping video covers that already have baked-in branding.
+    active_logo = (
+        logo_path
+        if (logo_path and logo_path.exists() and ext not in VIDEO_EXTENSIONS)
+        else None
+    )
+    logo_input_args = ["-i", str(active_logo)] if active_logo else []
+
     fade_out_start = max(0.5, clip_sec - 1.5)
     audio_chain = (
         f"[1:a]atrim=start={start_sec}:duration={clip_sec},asetpts=PTS-STARTPTS,"
         f"afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_start:.2f}:d=1.5,"
         f"aresample=48000"
     )
+
+    if active_logo:
+        logo_suffix = (
+            f"[pre_logo];[2:v]scale={logo_size}:{logo_size}:flags=lanczos,format=rgba[logo];"
+            f"[pre_logo][logo]overlay=W-w-{logo_margin}:H-h-{logo_margin}:format=auto,"
+            f"fps={REEL_FPS},format=yuv420p[vout]"
+        )
+    else:
+        logo_suffix = f",fps={REEL_FPS},format=yuv420p[vout]"
 
     if show_waveform:
         filter_complex = (
@@ -275,8 +304,8 @@ def render_reel_mp4(
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2-60[base];"
             # Split trimmed audio for final output + reactive cream waveform bar.
             f"{audio_chain},asplit=2[aout][awave];"
-            f"[awave]showwaves=s=820x120:mode=cline:rate={REEL_FPS}:colors=#F6F2E9@0.82:scale=sqrt[wave];"
-            f"[base][wave]overlay=(W-w)/2:H/2+320,fps={REEL_FPS},format=yuv420p[vout]"
+            f"[awave]showwaves=s=820x120:mode=cline:rate={REEL_FPS}:colors=#F6F2E9:scale=sqrt[wave];"
+            f"[base][wave]overlay=(W-w)/2:H/2+320{logo_suffix}"
         )
     else:
         filter_complex = (
@@ -284,7 +313,7 @@ def render_reel_mp4(
             f"[vbg]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
             f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=25:5,eq=brightness=-0.12:saturation=1.15,setsar=1[bg];"
             f"[vfg]scale={REEL_WIDTH}:-2:force_original_aspect_ratio=decrease,setsar=1[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={REEL_FPS},format=yuv420p[vout];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2{logo_suffix};"
             f"{audio_chain}[aout]"
         )
 
@@ -294,6 +323,7 @@ def render_reel_mp4(
         *cover_input_args,
         "-i",
         str(wav_path),
+        *logo_input_args,
         "-filter_complex",
         filter_complex,
         "-map",
@@ -380,6 +410,7 @@ def main() -> int:
 
     track_id = args.track_id.strip() or find_latest_track_id()
     cover_path = resolve_cover_path(config, track_id=track_id)
+    logo_path = resolve_logo_path(config)
     wav_path = BUILD_DIR / f"{track_id}.wav"
     plan_path = BUILD_DIR / f"{track_id}.json"
     reel_path = BUILD_DIR / f"{track_id}_reel.mp4"
@@ -424,6 +455,7 @@ def main() -> int:
         clip_sec=segment["duration_sec"],
         output_mp4=reel_path,
         show_waveform=not args.no_waveform,
+        logo_path=logo_path,
     )
 
     caption = build_reel_caption(plan, channel_name=channel_name, segment=segment)

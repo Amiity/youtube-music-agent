@@ -1,1 +1,45 @@
-{scene}. Deep midnight blue and slate gray twilight sky contrasting with warm golden amber bokeh lights. Heavy rain droplets and streaks on glass, shallow depth of field, moody cinematic lo-fi aesthetic, raw 35mm film photography grain, rich shadows. Strictly no text, no letters, no logos, no watermarks, no people. 16:9 widescreen aspect ratio, 2K resolution.
+{scene}
+
+Create an immersive, photorealistic cinematic environment for a long-form YouTube music visualizer background.
+
+CAMERA & FRAMING:
+Wide establishing shot, 16:9 landscape composition. Simulate a professional 24mm wide-angle cinema lens. Camera positioned at a natural viewing distance, showing the complete environment rather than focusing on individual objects.
+
+The environment must occupy the majority of the frame. Include expansive surroundings, visible architecture, distant scenery and natural environmental depth. Maintain balanced proportions and avoid oversized foreground objects.
+
+SCENE COMPOSITION:
+Create three distinct visual layers:
+- Foreground: subtle environmental details, natural textures and realistic surfaces.
+- Middle ground: the main environment and recognizable scene elements.
+- Background: expansive scenery, distant buildings, skyline, landscape or atmospheric horizon.
+
+Keep the composition visually interesting without overcrowding the frame. Leave some naturally darker, uncluttered areas for future audio visualizer overlays.
+
+COLOR & ATMOSPHERE:
+Deep midnight blue, slate gray, muted charcoal and sophisticated warm golden amber lighting. Natural color transitions, rich shadows, soft highlights and cinematic contrast.
+
+LIGHTING:
+Realistic environmental illumination, warm glowing windows, distant streetlights, subtle reflections, soft ambient light and atmospheric haze. Avoid excessive brightness or artificial neon colors unless required by the scene.
+
+PHOTOGRAPHIC STYLE:
+Premium cinematic environmental photography, realistic full-frame camera appearance, natural perspective, detailed architecture, physically realistic materials, sophisticated film color grading, subtle organic 35mm film grain.
+
+DEPTH:
+Maintain recognizable scenery throughout the image. Use natural atmospheric perspective and moderate depth of field. Avoid extreme background blur, macro photography or shallow-focus close-ups.
+
+MUSIC VISUALIZER COMPATIBILITY:
+Designed as a background for relaxing synthesizer beats, lo-fi music, ambient music and chill instrumental tracks.
+
+Keep the scene visually calm and suitable for prolonged viewing. Avoid distracting details, excessive contrast, visual clutter or overly bright highlights.
+
+Leave the environment clean and unobstructed so that animated rain droplets, falling particles, subtle light effects and audio spectrum visualizers can be added during video production.
+
+STRICT EXCLUSIONS:
+No text, letters, typography, logos, watermarks, signatures, borders, UI elements, people, portraits, close-up objects, macro photography, extreme zoom, cropped architectural structures or distorted perspective.
+
+OUTPUT:
+16:9 widescreen landscape.
+1920 × 1080 minimum composition target.
+High-detail photorealistic cinematic quality.
+Single coherent environment.
+Static image suitable for subtle animation and seamless long-form music video backgrounds.

@@ -98,16 +98,20 @@ class ChannelConfig(BaseModel):
     genre_pool: list[str] = Field(
         default_factory=lambda: ["Hindi Indie-Pop / Modern Lo-Fi R&B"]
     )
-    cover_image: str = "assets/cover_base.png"
+    cover_image: str = "assets/cover_base.mp4"
+    logo_image: str = ""
+    logo_size_px: int = 140
+    logo_margin_px: int = 40
     generate_cover_per_track: bool = False
     image_model: str = "gemini-nano-banana-3"
     image_size: str = "2K"
     enable_visualizer: bool = True
-    visualizer_style: str = "waves"
+    visualizer_style: str = "radial_bars"
+    visualizer_palette: str = "neon"
     upload_generated_thumbnail: bool = True
-    cover_scenes: list[str] = Field(
+    cover_scenes: dict[str, list[str]] | list[str] = Field(
         default_factory=lambda: [
-            "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk"
+            "A wide view of a rainy apartment overlooking a distant midnight city skyline with warm glowing windows."
         ]
     )
     canvas_width: int = 1920
@@ -359,6 +363,17 @@ def resolve_privacy_status(
 def resolve_cover_path(config: ChannelConfig, overrides: dict[str, Any]) -> Path:
     cover_value = str(overrides.get("cover_image") or config.cover_image).strip()
     return resolve_repo_path(cover_value)
+
+
+def resolve_logo_path(config: ChannelConfig, overrides: dict[str, Any] | None = None) -> Path | None:
+    raw = str((overrides or {}).get("logo_image") if overrides and "logo_image" in overrides else config.logo_image).strip()
+    if not raw:
+        return None
+    path = resolve_repo_path(raw)
+    if not path.exists():
+        logger.warning("Configured logo_image not found at %s; skipping logo overlay.", path)
+        return None
+    return path
 
 
 def resolve_lyria_model(config: ChannelConfig) -> str:
@@ -1245,6 +1260,8 @@ def generate_audio_track(
 VIDEO_COVER_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 GIF_COVER_EXTENSIONS = {".gif"}
 VALID_VISUALIZER_STYLES = {"waves", "spectrum", "both"}
+MODERN_VISUALIZER_STYLES = {"aura", "radial_bars", "silk_rings", "abstract_aura"}
+MODERN_VISUALIZER_PALETTES = {"neon", "gold"}
 MAX_THUMBNAIL_BYTES = 1_950_000  # Stay safely under YouTube's 2 MB limit.
 
 
@@ -1252,20 +1269,37 @@ def select_cover_scene(
     config: ChannelConfig,
     history: list[dict[str, Any]],
     overrides: dict[str, Any],
+    avoid_recent: int = 5,
 ) -> str:
-    """Pick a random approved cover scene, avoiding the most recent upload's scene."""
+    """Pick a random approved cover scene (flat list or categorized dict), avoiding recent repeats."""
     if overrides.get("cover_scene"):
         return str(overrides["cover_scene"]).strip()
-    scenes = [s.strip() for s in config.cover_scenes if s.strip()]
-    if not scenes:
-        return "Interior view looking through a dark rain-streaked glass window onto a blurred city skyline and black balcony railing at dusk"
-    last_scene = ""
-    for entry in reversed(history):
-        if entry.get("cover_scene"):
-            last_scene = str(entry["cover_scene"]).strip()
-            break
-    available = [s for s in scenes if s != last_scene] or scenes
-    return random.choice(available)
+
+    all_scenes: list[tuple[str, str]] = []
+    if isinstance(config.cover_scenes, dict):
+        for category, items in config.cover_scenes.items():
+            for item in items:
+                s = str(item).strip()
+                if s:
+                    all_scenes.append((category, s))
+    else:
+        for item in config.cover_scenes:
+            s = str(item).strip()
+            if s:
+                all_scenes.append(("Default", s))
+
+    if not all_scenes:
+        return "A wide view of a rainy apartment overlooking a distant midnight city skyline with warm glowing windows."
+
+    recent_used = {
+        str(entry["cover_scene"]).strip()
+        for entry in history[-avoid_recent:]
+        if entry.get("cover_scene")
+    }
+    available = [pair for pair in all_scenes if pair[1] not in recent_used] or all_scenes
+    category, scene = random.choice(available)
+    logger.info("Picked cover scene from category '%s' (%d total approved scenes).", category, len(all_scenes))
+    return scene
 
 
 def generate_cover_image(
@@ -1295,8 +1329,8 @@ def generate_cover_image(
     prompt = _render_template(
         cover_prompt_template,
         {
-            "scene": scene.rstrip("."),
-            "SCENE": scene.rstrip("."),
+            "scene": scene.strip(),
+            "SCENE": scene.strip(),
             "channel_name": config.channel_name,
             "track_title": plan.track_title,
             "mood": plan.mood,
@@ -1384,9 +1418,11 @@ def _build_visualizer_filter(
     h: int,
     bg_hex: str,
     fps: int = 30,
+    logo_size: int = 0,
+    logo_margin: int = 40,
 ) -> str:
-    """Build an ffmpeg filter_complex combining a still cover with a live audio synthesizer."""
-    viz_w = min(1320, int(w * 0.68))
+    """Build an ffmpeg filter_complex combining a still cover, live synthesizer, and optional logo."""
+    viz_w = min(1220, int(w * 0.64)) if logo_size > 0 else min(1320, int(w * 0.68))
     wave_color = bg_hex.replace("#", "0x")
     style = style if style in VALID_VISUALIZER_STYLES else "waves"
 
@@ -1397,13 +1433,24 @@ def _build_visualizer_filter(
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1[base];"
     )
 
+    if logo_size > 0:
+        logo_chain = (
+            f";[2:v]scale={logo_size}:{logo_size}:flags=lanczos,format=rgba[logo];"
+            f"[pre_logo][logo]overlay=W-w-{logo_margin}:H-h-{logo_margin}:format=auto,"
+            f"fps={fps},format=yuv420p[v]"
+        )
+        out_label = "[pre_logo]"
+    else:
+        logo_chain = ""
+        out_label = f",fps={fps},format=yuv420p[v]"
+
     if style == "spectrum":
         return (
             f"{base_video}"
             f"[1:a]aresample=48000,asplit=2[aout][aviz];"
             f"[aviz]showfreqs=s={viz_w}x170:mode=bar:ascale=cbrt:fscale=log:"
             f"colors={wave_color}|0xC7A6FF:win_size=2048[spec];"
-            f"[base][spec]overlay=(W-w)/2:H-210:format=auto,fps={fps},format=yuv420p[v]"
+            f"[base][spec]overlay=(W-w)/2:H-210:format=auto{out_label}{logo_chain}"
         )
     if style == "both":
         return (
@@ -1413,14 +1460,14 @@ def _build_visualizer_filter(
             f"colors=0xC7A6FF@0.6|{wave_color}@0.7:win_size=2048[spec];"
             f"[awave]showwaves=s={viz_w}x130:mode=cline:rate={fps}:colors={wave_color}:scale=sqrt[wave];"
             f"[base][spec]overlay=(W-w)/2:H-210:format=auto[tmp];"
-            f"[tmp][wave]overlay=(W-w)/2:H-190:format=auto,fps={fps},format=yuv420p[v]"
+            f"[tmp][wave]overlay=(W-w)/2:H-190:format=auto{out_label}{logo_chain}"
         )
     # Default: crisp glowing center-line waveform (no hard box edge).
     return (
         f"{base_video}"
         f"[1:a]aresample=48000,asplit=2[aout][awave];"
         f"[awave]showwaves=s={viz_w}x150:mode=cline:rate={fps}:colors={wave_color}:scale=sqrt[wave];"
-        f"[base][wave]overlay=(W-w)/2:H-200:format=auto,fps={fps},format=yuv420p[v]"
+        f"[base][wave]overlay=(W-w)/2:H-200:format=auto{out_label}{logo_chain}"
     )
 
 
@@ -1429,6 +1476,7 @@ def render_video(
     output_mp4_path: Path,
     cover_path: Path,
     config: ChannelConfig,
+    logo_path: Path | None = None,
 ) -> Path:
     """Render cover image, animated GIF, or looping video onto a 1920x1080 canvas with WAV audio."""
     if not cover_path.exists():
@@ -1445,7 +1493,14 @@ def render_video(
     audio_duration_sec = get_audio_duration_seconds(wav_path)
     duration_args = ["-t", f"{audio_duration_sec:.3f}"] if audio_duration_sec else []
 
+    active_logo = logo_path if (logo_path and logo_path.exists()) else None
+    logo_input = ["-i", str(active_logo)] if active_logo else []
+    logo_sz = max(24, int(config.logo_size_px)) if active_logo else 0
+    logo_margin = max(0, int(config.logo_margin_px))
+
     if ext in VIDEO_COVER_EXTENSIONS:
+        # Looping video covers (like assets/cover_base.mp4) already carry baked-in branding;
+        # avoid stamping a duplicate logo on top of them.
         vf = (
             f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={ffmpeg_bg_color},"
@@ -1490,12 +1545,22 @@ def render_video(
         ]
         mode = "looping video"
     elif ext in GIF_COVER_EXTENSIONS:
-        filter_complex = (
-            f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-            f"setsar=1,format=rgba[fg];"
-            f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=24[bg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
-        )
+        if active_logo:
+            filter_complex = (
+                f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"setsar=1,format=rgba[fg];"
+                f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=24[bg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1[base];"
+                f"[2:v]scale={logo_sz}:{logo_sz}:flags=lanczos,format=rgba[logo];"
+                f"[base][logo]overlay=W-w-{logo_margin}:H-h-{logo_margin}:format=auto,format=yuv420p[v]"
+            )
+        else:
+            filter_complex = (
+                f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"setsar=1,format=rgba[fg];"
+                f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=24[bg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
+            )
         cmd = [
             "ffmpeg",
             "-y",
@@ -1505,6 +1570,7 @@ def render_video(
             str(cover_path),
             "-i",
             str(wav_path),
+            *logo_input,
             "-filter_complex",
             filter_complex,
             "-map",
@@ -1533,7 +1599,7 @@ def render_video(
             "+faststart",
             str(tmp_mp4_path),
         ]
-        mode = "animated GIF"
+        mode = "animated GIF" + (" + logo" if active_logo else "")
     else:
         viz_override = os.getenv("ENABLE_VISUALIZER", "").strip().lower()
         use_visualizer = (
@@ -1547,12 +1613,53 @@ def render_video(
                 os.getenv("VISUALIZER_STYLE", "").strip().lower()
                 or config.visualizer_style.strip().lower()
             )
+            viz_palette = (
+                os.getenv("VISUALIZER_PALETTE", "").strip().lower()
+                or config.visualizer_palette.strip().lower()
+            )
+            if viz_style == "random":
+                viz_style = random.choice(sorted(MODERN_VISUALIZER_STYLES))
+            if viz_palette == "random":
+                viz_palette = random.choice(sorted(MODERN_VISUALIZER_PALETTES))
+            if viz_palette not in MODERN_VISUALIZER_PALETTES:
+                viz_palette = "neon"
+
+            if viz_style in MODERN_VISUALIZER_STYLES:
+                try:
+                    import render_aura_viz
+
+                    logger.info(
+                        "Rendering 2x-supersampled modern visualizer (style='%s', palette='%s', cover=%s)...",
+                        viz_style,
+                        viz_palette,
+                        cover_path,
+                    )
+                    return render_aura_viz.render_visualizer_video(
+                        wav_path=wav_path,
+                        bg_image_path=cover_path,
+                        output_mp4=output_mp4_path,
+                        logo_path=active_logo,
+                        style=viz_style,
+                        palette=viz_palette,
+                        width=w,
+                        height=h,
+                        fps=fps,
+                    )
+                except ImportError as exc:
+                    logger.warning(
+                        "Modern visualizer dependencies missing (%s); falling back to ffmpeg 'waves'.",
+                        exc,
+                    )
+                    viz_style = "waves"
+
             filter_complex = _build_visualizer_filter(
                 style=viz_style,
                 w=w,
                 h=h,
                 bg_hex=config.canvas_bg_hex,
                 fps=fps,
+                logo_size=logo_sz,
+                logo_margin=logo_margin,
             )
             cmd = [
                 "ffmpeg",
@@ -1565,6 +1672,7 @@ def render_video(
                 str(cover_path),
                 "-i",
                 str(wav_path),
+                *logo_input,
                 "-filter_complex",
                 filter_complex,
                 "-map",
@@ -1593,14 +1701,27 @@ def render_video(
                 "+faststart",
                 str(tmp_mp4_path),
             ]
-            mode = f"still image + {viz_style if viz_style in VALID_VISUALIZER_STYLES else 'waves'} synthesizer"
-        else:
-            filter_complex = (
-                f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-                f"setsar=1,format=rgba[fg];"
-                f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=2[bg];"
-                f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
+            mode = (
+                f"still image + {viz_style if viz_style in VALID_VISUALIZER_STYLES else 'waves'} synthesizer"
+                + (" + logo" if active_logo else "")
             )
+        else:
+            if active_logo:
+                filter_complex = (
+                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                    f"setsar=1,format=rgba[fg];"
+                    f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=2[bg];"
+                    f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1[base];"
+                    f"[2:v]scale={logo_sz}:{logo_sz}:flags=lanczos,format=rgba[logo];"
+                    f"[base][logo]overlay=W-w-{logo_margin}:H-h-{logo_margin}:format=auto,format=yuv420p[v]"
+                )
+            else:
+                filter_complex = (
+                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                    f"setsar=1,format=rgba[fg];"
+                    f"color=c={ffmpeg_bg_color}:s={w}x{h}:r=2[bg];"
+                    f"[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto:shortest=1,format=yuv420p[v]"
+                )
             cmd = [
                 "ffmpeg",
                 "-y",
@@ -1612,6 +1733,7 @@ def render_video(
                 str(cover_path),
                 "-i",
                 str(wav_path),
+                *logo_input,
                 "-filter_complex",
                 filter_complex,
                 "-map",
@@ -1639,7 +1761,7 @@ def render_video(
                 "+faststart",
                 str(tmp_mp4_path),
             ]
-            mode = "still image"
+            mode = "still image" + (" + logo" if active_logo else "")
 
     logger.info("Rendering video to %s with ffmpeg (%s: %s)...", output_mp4_path, mode, cover_path)
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -1860,7 +1982,7 @@ def main() -> int:
     logger.info("Loaded %d historical track(s) from %s.", len(history), HISTORY_PATH)
 
     youtube = None
-    if not args.skip_audio:
+    if not args.skip_audio and (not args.dry_run or config.fetch_comments):
         youtube = build_youtube_client()
 
     inbox_track_id = ""
@@ -2005,6 +2127,7 @@ def main() -> int:
                 cover_path,
             )
 
+    logo_path = resolve_logo_path(config, overrides)
     mp4_path = BUILD_DIR / f"{track_id}.mp4"
     if explicit_track_id and mp4_path.exists() and mp4_path.stat().st_size > 0:
         logger.info(
@@ -2018,6 +2141,7 @@ def main() -> int:
             output_mp4_path=mp4_path,
             cover_path=cover_path,
             config=config,
+            logo_path=logo_path,
         )
 
     if args.dry_run:
