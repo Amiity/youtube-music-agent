@@ -22,35 +22,20 @@
   "upload_generated_thumbnail": true,
   "cover_scenes": {
     "Rainy & Atmospheric": [
-      "A wide view of a rainy apartment overlooking a distant midnight city skyline with warm glowing windows.",
-      "A wide cinematic view of an empty wet highway with distant golden streetlights and dark mountains.",
-      "A wide Japanese city street at midnight, traditional glowing lanterns, wet pavement and distant buildings.",
-      "A rooftop terrace overlooking a vast glowing city skyline under a deep blue rainy evening sky.",
-      "A wide cinematic view of an empty railway station at night, rain falling over the platforms, distant tracks and warm amber station lights.",
-      "A wide view of a quiet European street during midnight rainfall, historic buildings, glowing windows and reflective cobblestone roads."
-    ],
-    "Dreamy & Futuristic": [
-      "A vast futuristic city skyline at twilight, glowing architectural structures, atmospheric purple and blue lighting and distant towers.",
-      "A futuristic space observatory overlooking Earth through enormous panoramic windows, distant stars and soft blue illumination.",
-      "A wide futuristic highway passing through a glowing neon city at night, distant skyscrapers and reflective roads.",
-      "A dreamlike landscape of floating islands above enormous clouds, distant mountains and a glowing horizon.",
-      "A futuristic coastal city at night, illuminated buildings, a vast ocean and glowing reflections."
-    ],
-    "Nature & Peaceful": [
-      "A wide mountain lake beneath a beautiful star-filled night sky, distant mountain silhouettes reflected in still water.",
-      "A dramatic coastal lighthouse standing on a rocky cliff during a storm, expansive ocean and distant horizon.",
-      "A vast green forest valley covered in gentle morning mist, layered mountain scenery and soft golden sunlight.",
-      "An expansive desert landscape under a giant glowing moon, distant dunes and a deep blue night sky.",
-      "A peaceful mountain cabin beside a calm lake, surrounding pine forests and distant snow-covered mountains.",
-      "A wide waterfall deep inside a lush tropical forest, surrounding vegetation, atmospheric mist and natural sunlight."
+      "A wide view of a cozy apartment overlooking a distant midnight city skyline, rain-covered panoramic windows and warm glowing buildings.",
+      "A wide cinematic view of an empty wet highway at midnight, distant golden streetlights, dark mountain silhouettes and atmospheric mist.",
+      "A wide Japanese city street at midnight, traditional glowing lanterns, wet pavement, dark architecture and distant illuminated buildings.",
+      "A rooftop terrace overlooking an expansive glowing city skyline during a deep blue rainy night, subtle amber lighting and reflective surfaces.",
+      "A wide cinematic view of an empty railway station at midnight, rain falling over expansive platforms, distant railway tracks and warm amber station lights.",
+      "A quiet European street during midnight rainfall, historic architecture, glowing windows, wet reflective cobblestone roads and atmospheric darkness."
     ],
     "Cozy & Nostalgic": [
-      "A spacious cozy cabin interior with a large rain-covered window overlooking a forest at night.",
-      "A wide cinematic view of an expansive vintage library with tall wooden bookshelves, warm table lamps and large rainy windows.",
-      "A nostalgic old European town street at dusk, historic buildings, warm glowing windows and wet cobblestone roads.",
-      "A vintage train compartment with comfortable seating, wooden interiors and a large window overlooking rainy countryside at night.",
-      "A cozy old-fashioned coffee shop at night, warm amber lighting, large windows overlooking a rainy street and inviting atmosphere.",
-      "A nostalgic countryside house at twilight, warm glowing windows, surrounding gardens and distant hills."
+      "A spacious cozy cabin interior with a large rain-covered panoramic window overlooking a dark forest at night, warm amber lamps and comfortable furniture.",
+      "A wide cinematic view of an expansive vintage library at night, tall wooden bookshelves, warm table lamps, dark wooden interiors and large rainy windows.",
+      "A nostalgic old European town street at midnight, historic buildings, warm glowing windows, wet cobblestone roads and deep blue atmospheric surroundings.",
+      "A vintage train compartment at night, comfortable seating, rich wooden interiors, warm amber lamps and a large window overlooking rainy countryside.",
+      "A cozy old-fashioned coffee shop at midnight, warm amber lighting, spacious interior, large rain-covered windows overlooking a quiet dark street.",
+      "A nostalgic countryside house at night, warm glowing windows, surrounding gardens, dark trees and distant hills beneath a deep blue sky."
     ]
   },
   "canvas_width": 1920,

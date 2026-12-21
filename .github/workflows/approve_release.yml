@@ -1,0 +1,41 @@
+name: Approve Staged Amyai Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Approve release (does NOT publish immediately — waits for scheduled time)"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - youtube
+          - reels
+
+permissions:
+  contents: write
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    environment: release-approval
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Record approval in queue/approval.json
+        run: python3 scripts/approval_state.py approve --target "${{ inputs.target }}"
+
+      - name: Commit approval state
+        run: |
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/approval.json
+          if git diff --cached --quiet; then
+            echo "Approval state already recorded."
+            exit 0
+          fi
+          git commit -m "chore: approve ${{ inputs.target }} release [skip ci]"
+          git push

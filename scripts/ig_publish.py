@@ -50,6 +50,7 @@ BUILD_DIR = ROOT_DIR / "build"
 CONFIG_PATH = ROOT_DIR / "config" / "channel.json"
 
 DEFAULT_GRAPH_VERSION = "v27.0"
+DEFAULT_FIRST_COMMENT = "Skip or repeat? Be honest 👇 | Full song waiting in bio 🎧"
 POLL_INTERVAL_SECONDS = 5
 MAX_POLL_ATTEMPTS = 36  # 36 * 5s = 3 minutes
 
@@ -104,13 +105,22 @@ def load_caption(caption_path: Path) -> str:
 class TempGitHubRelease:
     """Context manager that hosts a file temporarily on a public GitHub Release."""
 
-    def __init__(self, repo: str, token: str, mp4_path: Path, tag: str) -> None:
+    def __init__(
+        self,
+        repo: str,
+        token: str,
+        mp4_path: Path,
+        tag: str,
+        cover_path: Path | None = None,
+    ) -> None:
         self.repo = repo
         self.token = token
         self.mp4_path = mp4_path
+        self.cover_path = cover_path if (cover_path and cover_path.exists()) else None
         self.tag = tag
         self.release_id: int | None = None
         self.public_url: str | None = None
+        self.cover_public_url: str | None = None
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -168,6 +178,24 @@ class TempGitHubRelease:
         )
         self.public_url = asset["browser_download_url"]
         logger.info("Temporary Reel URL ready: %s", self.public_url)
+
+        if self.cover_path is not None:
+            try:
+                cover_name = urllib.parse.quote(self.cover_path.name)
+                cover_upload_url = f"{upload_url_base}?name={cover_name}"
+                cover_bytes = self.cover_path.read_bytes()
+                ctype = "image/png" if self.cover_path.suffix.lower() == ".png" else "image/jpeg"
+                _, cover_asset = _http_json(
+                    "POST",
+                    cover_upload_url,
+                    headers={**self._headers, "Content-Type": ctype},
+                    data=cover_bytes,
+                    timeout=60,
+                )
+                self.cover_public_url = cover_asset.get("browser_download_url")
+                logger.info("Temporary Reel cover URL ready: %s", self.cover_public_url)
+            except Exception as exc:
+                logger.warning("Could not upload temporary Reel cover asset (continuing without cover_url): %s", exc)
         return self.public_url
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -216,26 +244,30 @@ def publish_reel_to_instagram(
     caption: str,
     api_version: str = DEFAULT_GRAPH_VERSION,
     is_ai_generated: bool = True,
+    cover_url: str = "",
 ) -> dict[str, Any]:
     """Create, poll, and publish an Instagram Reel via graph.facebook.com."""
     base = f"https://graph.facebook.com/{api_version}"
 
-    create_params = urllib.parse.urlencode(
-        {
-            "media_type": "REELS",
-            "video_url": video_url,
-            "caption": caption,
-            "share_to_feed": "true",
-            "is_ai_generated": "true" if is_ai_generated else "false",
-            "access_token": access_token,
-        }
-    ).encode("utf-8")
+    params: dict[str, str] = {
+        "media_type": "REELS",
+        "video_url": video_url,
+        "caption": caption,
+        "share_to_feed": "true",
+        "is_ai_generated": "true" if is_ai_generated else "false",
+        "access_token": access_token,
+    }
+    if cover_url:
+        params["cover_url"] = cover_url
+
+    create_params = urllib.parse.urlencode(params).encode("utf-8")
 
     logger.info(
-        "Creating Instagram Reel container on %s/%s/media (is_ai_generated=%s)...",
+        "Creating Instagram Reel container on %s/%s/media (is_ai_generated=%s, cover_url=%s)...",
         base,
         ig_user_id,
         str(is_ai_generated).lower(),
+        "set" if cover_url else "default",
     )
     _, created = _http_json(
         "POST",
@@ -285,6 +317,23 @@ def publish_reel_to_instagram(
         pass
 
     logger.info("Published Instagram Reel! Media ID: %s %s", media_id, f"({permalink})" if permalink else "")
+
+    first_comment = os.getenv("IG_FIRST_COMMENT", DEFAULT_FIRST_COMMENT).strip()
+    if first_comment:
+        try:
+            comment_params = urllib.parse.urlencode(
+                {"message": first_comment, "access_token": access_token}
+            ).encode("utf-8")
+            _, comment_resp = _http_json(
+                "POST",
+                f"{base}/{media_id}/comments",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                data=comment_params,
+            )
+            logger.info("Posted first Instagram comment (id=%s).", comment_resp.get("id"))
+        except Exception as exc:
+            logger.warning("Could not post first Instagram comment (Reel is already live): %s", exc)
+
     return {"id": media_id, "permalink": permalink}
 
 
@@ -371,7 +420,21 @@ def main() -> int:
 
     run_id = os.getenv("GITHUB_RUN_ID", str(int(time.time())))
     temp_tag = f"ig-tmp-{track_id[:24]}-{run_id}"
-    with TempGitHubRelease(github_repo, github_token, reel_path, temp_tag) as public_url:
+    ig_cover_path = BUILD_DIR / f"{track_id}_ig_cover.jpg"
+    with TempGitHubRelease(
+        github_repo,
+        github_token,
+        reel_path,
+        temp_tag,
+        cover_path=ig_cover_path if ig_cover_path.exists() else None,
+    ) as public_url:
+        cover_public_url = ""
+        # Reuse the uploaded cover asset URL from the release context when present.
+        if ig_cover_path.exists():
+            cover_public_url = (
+                f"https://github.com/{github_repo}/releases/download/"
+                f"{temp_tag}/{urllib.parse.quote(ig_cover_path.name)}"
+            )
         publish_reel_to_instagram(
             ig_user_id,
             ig_access_token,
@@ -379,6 +442,7 @@ def main() -> int:
             caption,
             api_version,
             is_ai_generated=is_ai_generated,
+            cover_url=cover_public_url,
         )
 
     return 0

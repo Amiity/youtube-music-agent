@@ -255,11 +255,6 @@ def build_reel_caption(
     parts.append(f'"{title}" — {channel_name}')
     parts.append("Full song on YouTube (link in bio) 🎧\nDrop your favorite line below 💬")
     parts.append(" ".join(tags))
-    parts.append(
-        f"\n[Auto-selected clip: {_fmt_mmss(segment['start_sec'])}–"
-        f"{_fmt_mmss(segment['start_sec'] + segment['duration_sec'])} "
-        f"| rise {segment['rise_ratio']}x]"
-    )
     return "\n\n".join(parts) + "\n"
 
 
@@ -273,8 +268,9 @@ def render_reel_mp4(
     logo_path: Path | None = None,
     logo_size: int = 130,
     logo_margin: int = 36,
+    overlay_png: Path | None = None,
 ) -> Path:
-    """Render a 1080x1920 vertical Reel with ambient blurred backdrop, crisp centerpiece, waveform & logo."""
+    """Render a 1080x1920 vertical Reel with blurred backdrop, uncropped centerpiece, title overlay & waveform."""
     if not cover_path.exists():
         raise FileNotFoundError(f"Cover asset not found: {cover_path}")
     if not wav_path.exists():
@@ -291,13 +287,21 @@ def render_reel_mp4(
     else:
         cover_input_args = ["-loop", "1", "-framerate", str(REEL_FPS), "-i", str(cover_path)]
 
-    # Skip overlaying logo on looping video covers that already have baked-in branding.
-    active_logo = (
-        logo_path
-        if (logo_path and logo_path.exists() and ext not in VIDEO_EXTENSIONS)
-        else None
-    )
-    logo_input_args = ["-i", str(active_logo)] if active_logo else []
+    use_overlay = overlay_png is not None and overlay_png.exists()
+    extra_input_args: list[str] = []
+    if use_overlay:
+        # Overlay PNG already includes the optional bottom-right logo.
+        extra_input_args = ["-i", str(overlay_png)]
+        active_logo = None
+    else:
+        # Skip overlaying logo on looping video covers that already have baked-in branding.
+        active_logo = (
+            logo_path
+            if (logo_path and logo_path.exists() and ext not in VIDEO_EXTENSIONS)
+            else None
+        )
+        if active_logo:
+            extra_input_args = ["-i", str(active_logo)]
 
     fade_out_start = max(0.5, clip_sec - 1.5)
     audio_chain = (
@@ -306,35 +310,41 @@ def render_reel_mp4(
         f"aresample=48000"
     )
 
-    if active_logo:
-        logo_suffix = (
+    if use_overlay:
+        final_suffix = (
+            f"[pre_ov];[2:v]format=rgba[ov];"
+            f"[pre_ov][ov]overlay=0:0:format=auto,"
+            f"fps={REEL_FPS},format=yuv420p[vout]"
+        )
+    elif active_logo:
+        final_suffix = (
             f"[pre_logo];[2:v]scale={logo_size}:{logo_size}:flags=lanczos,format=rgba[logo];"
             f"[pre_logo][logo]overlay=W-w-{logo_margin}:H-h-{logo_margin}:format=auto,"
             f"fps={REEL_FPS},format=yuv420p[vout]"
         )
     else:
-        logo_suffix = f",fps={REEL_FPS},format=yuv420p[vout]"
+        final_suffix = f",fps={REEL_FPS},format=yuv420p[vout]"
 
     if show_waveform:
         filter_complex = (
-            # Split visual source for blurred ambient background + crisp 16:9 centerpiece.
+            # Blurred full-bleed ambient backdrop + UNCROPPED centerpiece.
             f"[0:v]split=2[vbg][vfg];"
             f"[vbg]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=25:5,eq=brightness=-0.12:saturation=1.15,setsar=1[bg];"
-            f"[vfg]scale={REEL_WIDTH}:-2:force_original_aspect_ratio=decrease,setsar=1[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2-60[base];"
-            # Split trimmed audio for final output + reactive cream waveform bar.
+            f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=30:6,eq=brightness=-0.06:saturation=1.24,setsar=1[bg];"
+            f"[vfg]scale={REEL_WIDTH}:900:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2[base];"
+            # Split trimmed audio for final output + reactive cream waveform bar below centerpiece.
             f"{audio_chain},asplit=2[aout][awave];"
             f"[awave]showwaves=s=820x120:mode=cline:rate={REEL_FPS}:colors=#F6F2E9:scale=sqrt[wave];"
-            f"[base][wave]overlay=(W-w)/2:H/2+320{logo_suffix}"
+            f"[base][wave]overlay=(W-w)/2:H/2+355{final_suffix}"
         )
     else:
         filter_complex = (
             f"[0:v]split=2[vbg][vfg];"
             f"[vbg]scale={REEL_WIDTH}:{REEL_HEIGHT}:force_original_aspect_ratio=increase,"
-            f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=25:5,eq=brightness=-0.12:saturation=1.15,setsar=1[bg];"
-            f"[vfg]scale={REEL_WIDTH}:-2:force_original_aspect_ratio=decrease,setsar=1[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2{logo_suffix};"
+            f"crop={REEL_WIDTH}:{REEL_HEIGHT},boxblur=30:6,eq=brightness=-0.06:saturation=1.24,setsar=1[bg];"
+            f"[vfg]scale={REEL_WIDTH}:900:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2{final_suffix};"
             f"{audio_chain}[aout]"
         )
 
@@ -344,7 +354,7 @@ def render_reel_mp4(
         *cover_input_args,
         "-i",
         str(wav_path),
-        *logo_input_args,
+        *extra_input_args,
         "-filter_complex",
         filter_complex,
         "-map",
@@ -469,15 +479,138 @@ def main() -> int:
             segment["rise_ratio"],
         )
 
-    render_reel_mp4(
-        wav_path=wav_path,
-        cover_path=cover_path,
-        start_sec=segment["start_sec"],
-        clip_sec=segment["duration_sec"],
-        output_mp4=reel_path,
-        show_waveform=not args.no_waveform,
-        logo_path=logo_path,
-    )
+    title = str((plan or {}).get("track_title") or track_id).strip()
+    overlay_png: Path | None = None
+    temp_viz_audio: Path | None = None
+    temp_viz_mp4: Path | None = None
+    reel_source = cover_path
+    reel_audio_start = segment["start_sec"]
+    use_aura_viz = False
+
+    viz_style = str(config.get("visualizer_style") or "aura").strip().lower()
+    viz_palette = str(config.get("visualizer_palette") or "neon").strip().lower()
+    enable_viz = bool(config.get("enable_visualizer", True))
+    aura_styles = {"aura", "radial_bars", "silk_rings", "abstract_aura", "random"}
+
+    try:
+        if (
+            enable_viz
+            and viz_style in aura_styles
+            and cover_path.suffix.lower() not in VIDEO_EXTENSIONS
+            and cover_path.suffix.lower() not in GIF_EXTENSIONS
+        ):
+            from render_aura_viz import render_visualizer_video
+
+            if viz_style == "random":
+                viz_style = "aura"
+
+            fade_out_start = max(0.5, segment["duration_sec"] - 1.5)
+            temp_viz_audio = BUILD_DIR / f"{track_id}_reel_audio.wav"
+            trim_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(wav_path),
+                "-af",
+                (
+                    f"atrim=start={segment['start_sec']}:duration={segment['duration_sec']},"
+                    f"asetpts=PTS-STARTPTS,"
+                    f"afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_start:.2f}:d=1.5,"
+                    f"aresample=48000"
+                ),
+                str(temp_viz_audio),
+            ]
+            trim_res = subprocess.run(trim_cmd, capture_output=True, text=True, check=False)
+            if trim_res.returncode == 0 and temp_viz_audio.exists():
+                temp_viz_mp4 = BUILD_DIR / f"{track_id}_reel_viz.mp4"
+                logger.info(
+                    "Rendering matching YouTube visualizer (%s/%s) for %ds Reel...",
+                    viz_style,
+                    viz_palette,
+                    segment["duration_sec"],
+                )
+                render_visualizer_video(
+                    wav_path=temp_viz_audio,
+                    bg_image_path=cover_path,
+                    output_mp4=temp_viz_mp4,
+                    logo_path=logo_path if (logo_path and logo_path.exists()) else None,
+                    style=viz_style,
+                    palette=viz_palette,
+                    width=1920,
+                    height=1080,
+                    fps=REEL_FPS,
+                    max_sec=float(segment["duration_sec"]),
+                    is_vertical=False,
+                )
+                reel_source = temp_viz_mp4
+                reel_audio_start = 0
+                use_aura_viz = True
+            else:
+                logger.warning("Could not trim audio for Reel visualizer: %s", trim_res.stderr[-500:])
+    except Exception as exc:
+        logger.warning("Could not render aura visualizer for Reel (falling back to waveform): %s", exc)
+
+    try:
+        from make_thumbnail import render_instagram_cover, render_reel_overlay_png
+
+        overlay_candidate = BUILD_DIR / f"{track_id}_reel_overlay.png"
+        # Skip corner logo when source is a video (or aura visualizer which already centers the logo).
+        overlay_logo = (
+            logo_path
+            if (logo_path and not use_aura_viz and cover_path.suffix.lower() not in VIDEO_EXTENSIONS)
+            else None
+        )
+        lyric_lines = [str(x).strip() for x in ((plan or {}).get("featured_lyrics") or []) if str(x).strip()][:2]
+        total_sec = max(1, int(segment.get("total_sec") or 180))
+        start_sec_val = int(segment.get("start_sec") or 0)
+        prog_ratio = min(0.90, max(0.10, start_sec_val / float(total_sec)))
+
+        render_reel_overlay_png(
+            title=title,
+            channel_name=channel_name,
+            output_path=overlay_candidate,
+            subtitle="Official Audio",
+            logo_path=overlay_logo,
+            lyric_lines=lyric_lines,
+            progress_ratio=prog_ratio,
+            time_left=_fmt_mmss(start_sec_val),
+            time_right=_fmt_mmss(total_sec),
+        )
+        overlay_png = overlay_candidate
+
+        render_instagram_cover(
+            cover_path=cover_path,
+            title=title,
+            channel_name=channel_name,
+            output_path=BUILD_DIR / f"{track_id}_ig_cover.jpg",
+            subtitle="Official Audio",
+            logo_path=logo_path,
+            lyric_lines=lyric_lines,
+            progress_ratio=prog_ratio,
+            time_left=_fmt_mmss(start_sec_val),
+            time_right=_fmt_mmss(total_sec),
+        )
+    except Exception as exc:
+        logger.warning("Could not render Reel title overlay / cover (continuing): %s", exc)
+
+    try:
+        render_reel_mp4(
+            wav_path=temp_viz_audio if (use_aura_viz and temp_viz_audio) else wav_path,
+            cover_path=reel_source,
+            start_sec=reel_audio_start,
+            clip_sec=segment["duration_sec"],
+            output_mp4=reel_path,
+            show_waveform=(not args.no_waveform) and (not use_aura_viz),
+            logo_path=logo_path if not use_aura_viz else None,
+            overlay_png=overlay_png,
+        )
+    finally:
+        if overlay_png is not None:
+            overlay_png.unlink(missing_ok=True)
+        if temp_viz_audio is not None:
+            temp_viz_audio.unlink(missing_ok=True)
+        if temp_viz_mp4 is not None:
+            temp_viz_mp4.unlink(missing_ok=True)
 
     caption = build_reel_caption(plan, channel_name=channel_name, segment=segment)
     caption_path.write_text(caption, encoding="utf-8")

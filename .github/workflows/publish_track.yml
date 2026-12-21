@@ -1,4 +1,4 @@
-name: Publish Daily Amyai Track
+name: Stage Daily Amyai Track (Review)
 
 on:
   push:
@@ -7,8 +7,8 @@ on:
       - "!inbox/README.md"
       - "!inbox/.gitkeep"
   schedule:
-    # 12:30 UTC == 18:00 IST (daily)
-    - cron: "30 12 * * *"
+    # 08:30 UTC == 14:00 IST (prepare early so you have a full afternoon approval window)
+    - cron: "30 8 * * *"
   workflow_dispatch:
     inputs:
       track_id:
@@ -65,7 +65,7 @@ jobs:
         if: steps.check_inbox.outputs.run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
           ffmpeg -version | head -n 1
 
       - name: Install Python dependencies
@@ -75,6 +75,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Amyai agent
+        id: run_agent
         if: steps.check_inbox.outputs.run == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -105,32 +106,62 @@ jobs:
             python scripts/make_reel.py
           fi
 
-      - name: Upload Reel / Short artifact
+      - name: Upload staged Reel / Short artifact
         if: success() && steps.check_inbox.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: amyai-reel-${{ github.run_id }}
+          name: amyai-pending-reel
           path: |
             build/*_reel.mp4
             build/*_reel_caption.txt
+            build/*_ig_cover.jpg
+            build/*_thumbnail.jpg
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
+          overwrite: true
 
-      - name: Publish Reel to Instagram
+      - name: Initialize approval state for this track
+        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+        run: python scripts/approval_state.py init
+
+      - name: Commit updated queue state
+        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+        run: |
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A queue/history.json queue/next_track.json queue/approval.json inbox
+          if [ -d queue/archive ]; then
+            git add -A queue/archive
+          fi
+          if git diff --cached --quiet; then
+            echo "No changes to queue or inbox state."
+            exit 0
+          fi
+          git commit -m "chore: stage track, update queue and clear inbox [skip ci]"
+          git push
+
+      - name: Stage Reel & thumbnails to GCS (mobile preview links)
         if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
         env:
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
+          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
           TRACK_ID: ${{ inputs.track_id }}
         run: |
           if [ -n "$TRACK_ID" ]; then
-            python scripts/ig_publish.py --track-id "$TRACK_ID"
+            python scripts/gcs_stage.py --mode upload --track-id "$TRACK_ID"
           else
-            python scripts/ig_publish.py
+            python scripts/gcs_stage.py --mode upload
           fi
+
+      - name: Send review notification email
+        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          REVIEW_EMAIL_TO: ${{ secrets.REVIEW_EMAIL_TO }}
+        run: |
+          python scripts/notify_email.py \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Preserve generated audio on failure
         if: failure() && steps.check_inbox.outputs.run == 'true'
@@ -142,19 +173,3 @@ jobs:
             build/*.json
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Commit updated queue state
-        if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
-        run: |
-          git config user.name "amyai-agent[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A queue/history.json queue/next_track.json inbox
-          if [ -d queue/archive ]; then
-            git add -A queue/archive
-          fi
-          if git diff --cached --quiet; then
-            echo "No changes to queue or inbox state."
-            exit 0
-          fi
-          git commit -m "chore: update queue and clear processed inbox [skip ci]"
-          git push

@@ -2165,12 +2165,28 @@ def main() -> int:
     )
     video_id = upload_response["id"]
 
-    if (
-        generated_cover_path
-        and generated_cover_path.exists()
-        and config.upload_generated_thumbnail
-    ):
-        upload_thumbnail(youtube, video_id, generated_cover_path)
+    if config.upload_generated_thumbnail:
+        thumb_source = (
+            generated_cover_path
+            if (generated_cover_path and generated_cover_path.exists())
+            else cover_path
+        )
+        thumb_target = thumb_source
+        if thumb_source and thumb_source.exists():
+            try:
+                from make_thumbnail import render_youtube_thumbnail
+
+                thumb_target = render_youtube_thumbnail(
+                    cover_path=thumb_source,
+                    title=plan.track_title.strip() or track_id,
+                    channel_name=config.channel_name,
+                    output_path=BUILD_DIR / f"{track_id}_thumbnail.jpg",
+                    subtitle="Official Audio",
+                    logo_path=logo_path if (logo_path and logo_path.exists()) else None,
+                )
+            except Exception as exc:
+                logger.warning("Could not render titled thumbnail; falling back to raw cover: %s", exc)
+            upload_thumbnail(youtube, video_id, thumb_target)
 
     entry = {
         "id": track_id,
