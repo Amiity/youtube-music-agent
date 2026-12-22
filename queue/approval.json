@@ -2,9 +2,11 @@
   "track_id": "20261222-alfaz-tere",
   "video_id": "KR4uhc4yQgc",
   "title": "Alfaz Tere (Bouncy Hindi Pop-R&B) \u2014 Amyai | Official Audio",
-  "youtube_approved": false,
+  "youtube_approved": true,
   "youtube_published": false,
-  "reels_approved": false,
+  "reels_approved": true,
   "reels_published": false,
-  "staged_at": "2026-12-22T00:38:37.017327+00:00"
+  "staged_at": "2026-12-22T00:38:37.017327+00:00",
+  "youtube_approved_at": "2026-12-22T00:52:25.663846+00:00",
+  "reels_approved_at": "2026-12-22T00:52:25.663846+00:00"
 }
