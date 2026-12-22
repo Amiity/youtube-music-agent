@@ -1,13 +1,10 @@
 name: Approve Staged Amyai Release
 
 on:
-  workflow_run:
-    workflows: ["Stage Daily Amyai Track (Review)"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       target:
-        description: "Approve release (does NOT publish immediately — waits for scheduled time)"
+        description: "Manual fallback: record approval in queue/approval.json"
         required: true
         default: "both"
         type: choice

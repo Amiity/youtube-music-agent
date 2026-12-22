@@ -1,17 +1,10 @@
 name: Publish Scheduled Amyai Release
 
 on:
-  schedule:
-    # 12:28 UTC == 17:58 IST (Daily Mon–Sun): flip approved YouTube song to public (~18:00 IST)
-    - cron: "28 12 * * *"
-    # 14:27 UTC == 19:57 IST (Weekdays Mon–Fri): post approved Reel to IG + FB (~20:00 IST)
-    - cron: "27 14 * * 1-5"
-    # 14:57 UTC == 20:27 IST (Weekends Sat–Sun): post approved Reel to IG + FB (~20:30 IST)
-    - cron: "57 14 * * 6,0"
   workflow_dispatch:
     inputs:
       target:
-        description: "Publish approved release immediately (skips waiting for cron)"
+        description: "Manual fallback: publish previously staged release immediately"
         required: true
         default: "all"
         type: choice
@@ -90,6 +83,8 @@ jobs:
         if: steps.approval.outputs.should_publish_reels == 'true'
         uses: dawidd6/action-download-artifact@v6
         with:
+          workflow: publish_track.yml
+          workflow_conclusion: success
           name: amyai-pending-reel
           path: build
           if_no_artifact_found: warn

@@ -1,4 +1,4 @@
-name: Stage Daily Amyai Track (Review)
+name: Amyai Daily Release Pipeline
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
       - "!inbox/README.md"
       - "!inbox/.gitkeep"
   schedule:
-    # 08:30 UTC == 14:00 IST (prepare early so you have a full afternoon approval window)
+    # 08:30 UTC == 14:00 IST (daily: prepare early, wait for approval, publish on time)
     - cron: "30 8 * * *"
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ on:
         default: ""
         type: string
       dry_run:
-        description: "Generate plan, audio, video, and Reel without uploading to YouTube/Instagram"
+        description: "Generate plan, audio, video, and Reel without uploading or pausing for approval"
         required: false
         default: false
         type: boolean
@@ -30,9 +30,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # ──────────────────────────────────────────────────────────────────────────────
+  # 1. STAGE: Generate song / convert inbox MP3, render aura video + Reel, upload
+  #    unlisted YouTube, save artifact, and email review link.
+  # ──────────────────────────────────────────────────────────────────────────────
+  stage:
+    name: "1. Stage & Review Email"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      run: ${{ steps.check_inbox.outputs.run }}
+      track_id: ${{ steps.meta.outputs.track_id }}
+      video_id: ${{ steps.meta.outputs.video_id }}
 
     steps:
       - name: Check out repository
@@ -61,7 +70,7 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install ffmpeg
+      - name: Install ffmpeg and fonts
         if: steps.check_inbox.outputs.run == 'true'
         run: |
           sudo apt-get update
@@ -74,7 +83,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Amyai agent
+      - name: Run Amyai agent (YouTube unlisted)
         id: run_agent
         if: steps.check_inbox.outputs.run == 'true'
         env:
@@ -120,9 +129,18 @@ jobs:
           retention-days: 7
           overwrite: true
 
-      - name: Initialize approval state for this track
+      - name: Initialize approval state
+        id: meta
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
-        run: python scripts/approval_state.py init
+        run: |
+          python scripts/approval_state.py init
+          python -c '
+          import json, os, pathlib
+          s = json.loads(pathlib.Path("queue/approval.json").read_text())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"track_id={s.get(\"track_id\", \"\")}\n")
+              fh.write(f"video_id={s.get(\"video_id\", \"\")}\n")
+          '
 
       - name: Commit updated queue state
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
@@ -140,7 +158,7 @@ jobs:
           git commit -m "chore: stage track, update queue and clear inbox [skip ci]"
           git push
 
-      - name: Stage Reel & thumbnails to GCS (mobile preview links)
+      - name: Stage Reel & thumbnails to GCS (optional mobile preview)
         if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
         env:
           GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
@@ -173,3 +191,200 @@ jobs:
             build/*.json
           if-no-files-found: ignore
           retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # 2. APPROVE: Automatically pauses and emails you GitHub's Approve button.
+  #    Uses ZERO runner minutes while waiting for your click.
+  # ──────────────────────────────────────────────────────────────────────────────
+  approve:
+    name: "2. Awaiting Release Approval"
+    needs: stage
+    if: needs.stage.outputs.run == 'true' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    environment: release-approval
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Record approval in queue/approval.json
+        run: |
+          python3 scripts/approval_state.py approve --target both
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: approve both release [skip ci]"
+          git push
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # 3. PUBLISH YOUTUBE: Waits until 5:58 PM IST (12:28 UTC) and flips video to
+  #    PUBLIC (~6:00 PM IST). Runs immediately if already past 5:58 PM IST.
+  # ──────────────────────────────────────────────────────────────────────────────
+  publish_youtube:
+    name: "3. Publish YouTube (5:58 PM IST)"
+    needs: [stage, approve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Wait until 5:58 PM IST (12:28 UTC)
+        run: |
+          python3 -c '
+          import datetime, time
+          now = datetime.datetime.now(datetime.timezone.utc)
+          target = now.replace(hour=12, minute=28, second=0, microsecond=0)
+          wait_sec = int((target - now).total_seconds())
+          if wait_sec > 0:
+              print(f"Approved early! Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} (17:58 IST)...")
+              time.sleep(wait_sec)
+          else:
+              print(f"Already past 17:58 IST ({now.isoformat()}); publishing YouTube immediately.")
+          '
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Make approved YouTube video public
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          if [ -n "${{ needs.stage.outputs.video_id }}" ]; then
+            python scripts/yt_make_public.py --video-id "${{ needs.stage.outputs.video_id }}"
+          else
+            python scripts/yt_make_public.py
+          fi
+
+      - name: Mark YouTube published
+        run: |
+          python3 scripts/approval_state.py mark-published --target youtube
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: mark youtube published [skip ci]"
+          git push
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # 4. PUBLISH REELS & SHORTS: Waits until 7:57 PM IST (Mon–Fri) or 8:27 PM IST
+  #    (Sat–Sun), downloads artifact FROM THIS SAME RUN, and posts to IG, FB &
+  #    YouTube Shorts!
+  # ──────────────────────────────────────────────────────────────────────────────
+  publish_reels:
+    name: "4. Publish IG, FB & Short (8:00 / 8:30 PM IST)"
+    needs: [stage, approve, publish_youtube]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Wait until 7:57 PM IST (Mon–Fri) or 8:27 PM IST (Sat–Sun)
+        run: |
+          python3 -c '
+          import datetime, time
+          now = datetime.datetime.now(datetime.timezone.utc)
+          # Convert to IST to check weekday vs weekend accurately (Mon=0..Sun=6).
+          ist = now + datetime.timedelta(hours=5, minutes=30)
+          is_weekend = ist.weekday() >= 5
+          target_hour, target_min = (14, 57) if is_weekend else (14, 27)
+          target = now.replace(hour=target_hour, minute=target_min, second=0, microsecond=0)
+          wait_sec = int((target - now).total_seconds())
+          label = "20:27 IST (weekend)" if is_weekend else "19:57 IST (weekday)"
+          if wait_sec > 0:
+              print(f"Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} ({label})...")
+              time.sleep(wait_sec)
+          else:
+              print(f"Already past {label} ({now.isoformat()}); publishing Reels immediately.")
+          '
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download staged Reel artifact from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: amyai-pending-reel
+          path: build
+
+      - name: Publish Reel to Instagram
+        id: ig_publish
+        continue-on-error: true
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: python scripts/ig_publish.py
+
+      - name: Publish Reel to Facebook Page
+        id: fb_publish
+        continue-on-error: true
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python scripts/fb_publish.py
+
+      - name: Publish Reel as YouTube Short
+        id: yt_short_publish
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python scripts/yt_publish_short.py
+
+      - name: Mark Reels published
+        if: steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
+        run: |
+          python3 scripts/approval_state.py mark-published --target reels
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: mark reels published [skip ci]"
+          git push
+
+      - name: Report social publish failure
+        if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure' || steps.yt_short_publish.outcome == 'failure'
+        run: |
+          if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then
+            echo "::warning::Instagram Reel publish failed. Check IG_ACCESS_TOKEN."
+          fi
+          if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then
+            echo "::warning::Facebook Page Reel publish failed. Check FB_PAGE_ID and pages_manage_posts."
+          fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then
+            echo "::warning::YouTube Short upload failed. Check YouTube quota or OAuth token."
+          fi
+          exit 1
