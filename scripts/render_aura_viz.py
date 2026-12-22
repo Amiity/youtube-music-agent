@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_LOGO_PATH = ROOT_DIR / "assets" / "amyai_logo.png"
@@ -161,13 +161,14 @@ def _draw_aura_2x(
     logo_diam_1x: int,
     num_rings: int = 16,
     dots_per_ring: int = 136,
+    ss_scale: int = 1,
 ) -> tuple[Image.Image, Image.Image]:
-    """2x-supersampled vibrant non-circular 3D dotted aura returning (core_rgba, glow_rgb)."""
+    """Vibrant non-circular 3D dotted aura returning (core_rgba, glow_rgb)."""
     core_rgba = Image.new("RGBA", (ss_w, ss_h), (0, 0, 0, 0))
     cdraw = ImageDraw.Draw(core_rgba)
     cx, cy = ss_w * 0.5, ss_h * 0.5
 
-    inner_r = (logo_diam_1x * 2) * 0.58
+    inner_r = (logo_diam_1x * ss_scale) * 0.58
     outer_r = ss_h * 0.31  # leaves generous breathing room inside full 1920x1080 frame!
     radii = np.linspace(inner_r, outer_r, num_rings, dtype=np.float32)
     depth_t = np.linspace(0.0, 1.0, num_rings, dtype=np.float32)
@@ -186,7 +187,7 @@ def _draw_aura_2x(
     global_tilt = -0.15 + 0.08 * math.sin(t_sec * 0.32)
     cos_gt, sin_gt = math.cos(global_tilt), math.sin(global_tilt)
 
-    pad = 48.0  # hard margin at 2x so NO dot is ever clipped!
+    pad = 24.0 * ss_scale  # hard margin so NO dot is ever clipped!
     for r_idx in range(num_rings):
         dt = float(depth_t[r_idx])
         phase = dt * 1.95
@@ -215,14 +216,13 @@ def _draw_aura_2x(
 
         rc = _sample_gradient(color_t + r_idx * 0.020, palette)
         alpha_base = 0.65 + 0.35 * (dt ** 0.9)
-        dot_rad = 3.0 + 4.8 * dt  # tighter razor-sharp circles after 2x downsample!
+        dot_rad = (1.5 + 2.4 * dt) * ss_scale
 
         for k in range(dots_per_ring):
             e = float(ang_energy[k])
             x, y = float(xs[k]), float(ys[k])
             if x < pad or x > ss_w - pad or y < pad or y > ss_h - pad:
                 continue
-            # Keep 100% vivid pure saturation (NO white washout!)
             cr = max(0, min(255, int(rc[k, 0])))
             cg = max(0, min(255, int(rc[k, 1])))
             cb = max(0, min(255, int(rc[k, 2])))
@@ -230,12 +230,15 @@ def _draw_aura_2x(
             dr = dot_rad * (0.90 + 0.24 * e)
             cdraw.ellipse((x - dr, y - dr, x + dr, y + dr), fill=(cr, cg, cb, a))
 
-    # Downsample core RGBA crisply with LANCZOS; ultra-tight subtle neon edge sheen (maximum sharpness!)
-    w1, h1 = ss_w // 2, ss_h // 2
-    core_1x = core_rgba.resize((w1, h1), Image.Resampling.LANCZOS)
+    if ss_scale > 1:
+        w1, h1 = ss_w // ss_scale, ss_h // ss_scale
+        core_1x = core_rgba.resize((w1, h1), Image.Resampling.LANCZOS)
+    else:
+        w1, h1 = ss_w, ss_h
+        core_1x = core_rgba
     rgb_only = Image.new("RGB", (w1, h1), (0, 0, 0))
     rgb_only.paste(core_1x, (0, 0), core_1x)
-    glow_1x = rgb_only.filter(ImageFilter.GaussianBlur(radius=2.0))
+    glow_1x = rgb_only.filter(ImageFilter.GaussianBlur(radius=2.0)).point(lambda v: int(v * 0.42))
     return core_1x, glow_1x
 
 
@@ -482,7 +485,7 @@ def render_visualizer_video(
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        "veryfast",
         "-crf",
         "20",
         "-pix_fmt",
@@ -513,31 +516,38 @@ def render_visualizer_video(
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
 
+    import os
+
+    ss_scale = 1 if os.getenv("AURA_SUPERSAMPLE", "2").strip() == "1" else 2
+    bg_full_img = Image.fromarray(bg_u8, mode="RGB")
+    logo_cache: dict[int, Image.Image] = {}
+    if logo_img is not None:
+        logo_cache[logo_diam] = logo_img
+
     try:
         frame_buf = bg_u8.copy()
         for f_idx in range(num_frames):
+            if f_idx > 0 and f_idx % 300 == 0:
+                logger.info("Rendered %d/%d visualizer frames (%.0f%%)...", f_idx, num_frames, (f_idx / num_frames) * 100.0)
             t_sec = f_idx / float(fps)
             b_now = float(bass[f_idx])
             spec = bands[f_idx]
 
             if style == "aura":
-                # Full-frame wide 2x canvas + pure vivid RGBA dot compositing (zero clipping, zero fade!)
-                ss_aw = aura_w * 2
-                ss_ah = aura_h * 2
-                core_rgba, glow_rgb = _draw_aura_2x(ss_aw, ss_ah, t_sec, b_now, spec, palette, logo_diam)
-                # Additive tight saturated neon glow first
-                glow_f = np.asarray(glow_rgb, dtype=np.float32) * 0.42
-                comp_full = np.clip(bg_full_f + glow_f, 0, 255).astype(np.uint8)
-                full_img = Image.fromarray(comp_full, mode="RGB")
-                # Paste razor-sharp 100%-saturated dots cleanly via true alpha channel!
+                # Native 1x by default (~4x faster on CI CPUs); set AURA_SUPERSAMPLE=2 for 2x.
+                ss_aw = aura_w * ss_scale
+                ss_ah = aura_h * ss_scale
+                core_rgba, glow_rgb = _draw_aura_2x(
+                    ss_aw, ss_ah, t_sec, b_now, spec, palette, logo_diam, ss_scale=ss_scale
+                )
+                full_img = ImageChops.add(bg_full_img, glow_rgb)
                 full_img.paste(core_rgba, (0, 0), core_rgba)
                 if logo_img is not None:
                     pulse_px = int(round(logo_diam * (1.0 + min(b_now, 1.0) * 0.042)))
-                    l_draw = (
-                        logo_img.resize((pulse_px, pulse_px), Image.Resampling.LANCZOS)
-                        if pulse_px != logo_diam
-                        else logo_img
-                    )
+                    l_draw = logo_cache.get(pulse_px)
+                    if l_draw is None:
+                        l_draw = logo_img.resize((pulse_px, pulse_px), Image.Resampling.LANCZOS)
+                        logo_cache[pulse_px] = l_draw
                     full_img.paste(l_draw, ((width - pulse_px) // 2, (height - pulse_px) // 2), l_draw)
                 proc.stdin.write(full_img.tobytes())
                 continue

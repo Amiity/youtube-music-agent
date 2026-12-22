@@ -492,9 +492,65 @@ def main() -> int:
     enable_viz = bool(config.get("enable_visualizer", True))
     aura_styles = {"aura", "radial_bars", "silk_rings", "abstract_aura", "random"}
 
+    yt_mp4_path = BUILD_DIR / f"{track_id}.mp4"
     try:
         if (
             enable_viz
+            and viz_style in aura_styles
+            and yt_mp4_path.exists()
+            and cover_path.suffix.lower() not in VIDEO_EXTENSIONS
+            and cover_path.suffix.lower() not in GIF_EXTENSIONS
+        ):
+            # Fast path: trim the exact segment directly from the already-rendered YouTube MP4 (~2s)!
+            fade_out_start = max(0.5, segment["duration_sec"] - 1.5)
+            temp_viz_audio = BUILD_DIR / f"{track_id}_reel_audio.wav"
+            temp_viz_mp4 = BUILD_DIR / f"{track_id}_reel_viz.mp4"
+            trim_audio_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(wav_path),
+                "-af",
+                (
+                    f"atrim=start={segment['start_sec']}:duration={segment['duration_sec']},"
+                    f"asetpts=PTS-STARTPTS,"
+                    f"afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_start:.2f}:d=1.5,"
+                    f"aresample=48000"
+                ),
+                str(temp_viz_audio),
+            ]
+            trim_video_cmd = [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{segment['start_sec']:.3f}",
+                "-t",
+                f"{segment['duration_sec']:.3f}",
+                "-i",
+                str(yt_mp4_path),
+                "-an",
+                "-c:v",
+                "copy",
+                str(temp_viz_mp4),
+            ]
+            logger.info(
+                "Reusing YouTube MP4 %s for Reel (trimming %s -> %s, skipping re-render)...",
+                yt_mp4_path.name,
+                _fmt_mmss(segment["start_sec"]),
+                _fmt_mmss(segment["start_sec"] + segment["duration_sec"]),
+            )
+            ra = subprocess.run(trim_audio_cmd, capture_output=True, text=True, check=False)
+            rv = subprocess.run(trim_video_cmd, capture_output=True, text=True, check=False)
+            if ra.returncode == 0 and rv.returncode == 0 and temp_viz_mp4.exists() and temp_viz_audio.exists():
+                reel_source = temp_viz_mp4
+                reel_audio_start = 0
+                use_aura_viz = True
+            else:
+                logger.warning("Could not trim YouTube MP4 for Reel; falling back to fresh render.")
+
+        if (
+            not use_aura_viz
+            and enable_viz
             and viz_style in aura_styles
             and cover_path.suffix.lower() not in VIDEO_EXTENSIONS
             and cover_path.suffix.lower() not in GIF_EXTENSIONS
