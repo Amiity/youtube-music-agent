@@ -33,5 +33,37 @@
     "cover_scene": "A wide cinematic view of an empty railway station at midnight, rain falling over expansive platforms, distant railway tracks and warm amber station lights.",
     "source": "inbox",
     "uploaded_at": "2026-12-22T00:37:30.177417+00:00"
+  },
+  {
+    "id": "20261222-muskaan-teri-modern-hindi-indie-",
+    "video_id": "6TEn61Ehw3A",
+    "url": "https://youtu.be/6TEn61Ehw3A",
+    "title": "Muskaan Teri (Modern Hindi Indie-Pop) — Amyai | Official Audio",
+    "theme": "A gentle morning longing and soft smiles",
+    "keywords": [
+      "muskaan",
+      "palkein",
+      "piya",
+      "aarzoo"
+    ],
+    "song_brief": "A crisp 92 BPM modern Hindi indie-pop groove featuring warm rhythmic guitar plucks, tight dry drums, a subtle sub-bass, and a dry, centered, forward male lead vocal with clear diction and minimal reverb.",
+    "music_prompt": "A modern Hindi indie-pop song at 92 BPM in A minor. The mix is crisp, clean, and uncluttered with ZERO lo-fi crackle and NO rain sounds. Features warm rhythmic acoustic guitar plucks, tight dry drums with a crisp rimshot, and a round sub-bass. The lead vocal is a dry, centered, forward South Asian male tenor with clear Hindi diction and minimal reverb. Structure: Intro with guitar motif leading to steady beat at 0:06, Verse 1, Pre-Chorus, Chorus with infectious mid-tempo groove, Verse 2, Bridge with soft keys, Final Chorus, and Outro fading on the guitar motif. Target duration 3 minutes. Clear Hindi vocal diction, authentic South Asian pronunciation, dry centered lead vocal, crisp consonant articulation, open vowels, minimal reverb, no melisma, no Western accent.",
+    "tags": [
+      "Amyai",
+      "Muskaan Teri",
+      "Hindi indie pop",
+      "modern Hindi pop",
+      "romantic R&B",
+      "Hindi love songs",
+      "indie music India",
+      "acoustic pop",
+      "lofi hindi",
+      "chill hindi songs"
+    ],
+    "privacy_status": "unlisted",
+    "contains_synthetic_media": true,
+    "cover_scene": "A wide cinematic view of an empty wet highway at midnight, distant golden streetlights, dark mountain silhouettes and atmospheric mist.",
+    "source": "generated",
+    "uploaded_at": "2026-12-22T17:41:24.332848+00:00"
   }
 ]
