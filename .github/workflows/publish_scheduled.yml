@@ -122,8 +122,18 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
         run: python scripts/fb_publish.py
 
+      - name: Publish approved Reel as YouTube Short
+        id: yt_short_publish
+        continue-on-error: true
+        if: steps.approval.outputs.should_publish_reels == 'true'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python scripts/yt_publish_short.py
+
       - name: Record published flags in queue/approval.json
-        if: steps.yt_pub.outcome == 'success' || steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success'
+        if: steps.yt_pub.outcome == 'success' || steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
         run: |
           if [ "${{ steps.yt_pub.outcome }}" = "success" ]; then
             python3 scripts/approval_state.py mark-published --target youtube
@@ -141,12 +151,15 @@ jobs:
           git push
 
       - name: Report social publish failure
-        if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure'
+        if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure' || steps.yt_short_publish.outcome == 'failure'
         run: |
           if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then
             echo "::warning::Instagram Reel publish failed. Check IG_ACCESS_TOKEN."
           fi
           if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then
             echo "::warning::Facebook Page Reel publish failed. Check FB_PAGE_ID and pages_manage_posts."
+          fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then
+            echo "::warning::YouTube Short upload failed. Check YouTube quota or OAuth token."
           fi
           exit 1
