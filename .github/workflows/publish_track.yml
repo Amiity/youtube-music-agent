@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      publish_immediately:
+        description: "After approval, skip the 5:58 / 7:57 / 8:27 PM IST wait and publish immediately"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -134,13 +139,13 @@ jobs:
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
         run: |
           python scripts/approval_state.py init
-          python -c '
+          python - <<'EOF'
           import json, os, pathlib
-          s = json.loads(pathlib.Path("queue/approval.json").read_text())
-          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-              fh.write(f"track_id={s.get(\"track_id\", \"\")}\n")
-              fh.write(f"video_id={s.get(\"video_id\", \"\")}\n")
-          '
+          s = json.loads(pathlib.Path("queue/approval.json").read_text(encoding="utf-8"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"track_id={s.get('track_id', '')}\n")
+              fh.write(f"video_id={s.get('video_id', '')}\n")
+          EOF
 
       - name: Commit updated queue state
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
@@ -231,6 +236,7 @@ jobs:
 
     steps:
       - name: Wait until 5:58 PM IST (12:28 UTC)
+        if: inputs.publish_immediately != true
         run: |
           python3 -c '
           import datetime, time
@@ -295,6 +301,7 @@ jobs:
 
     steps:
       - name: Wait until 7:57 PM IST (Mon–Fri) or 8:27 PM IST (Sat–Sun)
+        if: inputs.publish_immediately != true
         run: |
           python3 -c '
           import datetime, time
