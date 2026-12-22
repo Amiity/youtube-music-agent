@@ -66,11 +66,25 @@ def build_short_metadata(track_id: str, info: dict[str, Any], caption_text: str)
         base_caption = f"{base_caption}\n\n#Shorts".strip()
     description = f"{link_line}{base_caption}".strip()[:5000]
 
+    cfg_tags = [
+        str(h).strip().lstrip("#")
+        for h in [*(cfg.get("required_hashtags") or []), *(cfg.get("fallback_hashtags") or [])]
+        if str(h).strip()
+    ]
+    short_tags: list[str] = []
+    seen_t: set[str] = set()
+    for t in ["Shorts", channel_name, raw_title, *cfg_tags]:
+        if t and t.lower() not in seen_t:
+            seen_t.add(t.lower())
+            short_tags.append(t)
+        if len(short_tags) >= 10:
+            break
+
     return {
         "snippet": {
             "title": short_title,
             "description": description,
-            "tags": ["Shorts", channel_name, "HindiIndiePop", "HindiMusic", raw_title][:10],
+            "tags": short_tags,
             "categoryId": str(cfg.get("category_id") or "10"),
             "defaultLanguage": str(cfg.get("default_language") or "hi"),
         },

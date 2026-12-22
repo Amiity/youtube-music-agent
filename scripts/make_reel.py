@@ -218,12 +218,16 @@ def build_reel_caption(
     plan: dict[str, Any] | None,
     channel_name: str,
     segment: dict[str, Any],
+    config: dict[str, Any] | None = None,
 ) -> str:
     """Build a clean, copy-paste-ready Instagram Reel / YouTube Short caption."""
+    cfg = config or {}
     title = (plan or {}).get("track_title") or "New Track"
     featured = (plan or {}).get("featured_lyrics") or []
     hook_lines = [str(line).strip() for line in featured[:2] if str(line).strip()]
-    hashtags_raw = (plan or {}).get("hashtags") or []
+    # Prefer explicit reel_hashtags from config/channel.json, otherwise track plan hashtags.
+    explicit_reel_tags = [str(h).strip() for h in (cfg.get("reel_hashtags") or []) if str(h).strip()]
+    hashtags_raw = explicit_reel_tags or ((plan or {}).get("hashtags") or [])
     tags: list[str] = []
     seen_tags: set[str] = set()
     for raw in hashtags_raw:
@@ -238,10 +242,15 @@ def build_reel_caption(
         if len(tags) >= 4:
             break
 
-    # Guarantee 3-4 hashtags even when the track plan provides fewer.
+    # Guarantee 3-4 hashtags using configured required/fallback lists from config/channel.json.
     if len(tags) < 3:
         channel_tag = f"#{re.sub(r'[^A-Za-z0-9_]+', '', channel_name)}" if channel_name else ""
-        for fallback in (channel_tag, "#HindiIndiePop", "#LofiLoveSong", "#ReelsIndia"):
+        cfg_fallbacks = [
+            (str(h).strip() if str(h).strip().startswith("#") else f"#{str(h).strip()}")
+            for h in [*(cfg.get("required_hashtags") or []), *(cfg.get("fallback_hashtags") or [])]
+            if str(h).strip()
+        ]
+        for fallback in [channel_tag, *cfg_fallbacks]:
             if len(fallback) <= 1 or fallback.lower() in seen_tags:
                 continue
             seen_tags.add(fallback.lower())
@@ -668,7 +677,7 @@ def main() -> int:
         if temp_viz_mp4 is not None:
             temp_viz_mp4.unlink(missing_ok=True)
 
-    caption = build_reel_caption(plan, channel_name=channel_name, segment=segment)
+    caption = build_reel_caption(plan, channel_name=channel_name, segment=segment, config=config)
     caption_path.write_text(caption, encoding="utf-8")
     logger.info("Saved Reel caption to %s.", caption_path)
     print("\n--- Reel Caption ---\n" + caption)
