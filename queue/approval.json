@@ -5,10 +5,14 @@
   "youtube_approved": false,
   "youtube_published": false,
   "reels_approved": true,
-  "reels_published": false,
-  "ig_published": false,
-  "fb_published": false,
-  "short_published": false,
+  "reels_published": true,
+  "ig_published": true,
+  "fb_published": true,
+  "short_published": true,
   "staged_at": "2026-12-22T17:43:09.163287+00:00",
-  "reels_approved_at": "2026-12-22T17:55:55.944003+00:00"
+  "reels_approved_at": "2026-12-22T17:55:55.944003+00:00",
+  "ig_published_at": "2026-12-22T17:58:02.914552+00:00",
+  "fb_published_at": "2026-12-22T17:58:02.938869+00:00",
+  "short_published_at": "2026-12-22T17:58:02.963068+00:00",
+  "reels_published_at": "2026-12-22T17:58:02.963068+00:00"
 }
