@@ -41,8 +41,15 @@ Daily Python automation that generates original Hindi-Urdu indie-pop / lo-fi R&B
 ├── client_secret.json           # Local OAuth file (git-ignored)
 ├── .env                         # Local secrets (git-ignored)
 ├── build/                       # Generated .json / .wav / .jpg / .mp4 files (git-ignored)
-└── requirements.txt
+├── TESTING.md                   # Local testing guide (8-10s Reels, genre tests, new repo setup)
+├── requirements.txt
 ```
+
+---
+
+## Quick Links
+- **[TESTING.md](TESTING.md)** — Local testing (free concept check, 20s music/pronunciation tests, 8–10s Reel snap, dry-runs, Meta token check) + step-by-step checklist to clone this repo for a new channel (e.g., **Café Jazz / Ambient**).
+- **[inbox/README.md](inbox/README.md)** — Mobile MP3 upload instructions.
 
 ---
 
