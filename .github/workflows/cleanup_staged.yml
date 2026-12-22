@@ -1,0 +1,122 @@
+name: Cleanup Staged / Stuck Track
+
+on:
+  workflow_dispatch:
+    inputs:
+      track_id:
+        description: "Optional specific track ID to remove from history (leave blank for latest)"
+        required: false
+        default: ""
+        type: string
+      reset_approval:
+        description: "Reset queue/approval.json to {} (blocks any pending publish)"
+        required: true
+        default: true
+        type: boolean
+      delete_artifacts:
+        description: "Delete amyai-pending-reel (and stale amyai-build-*) artifacts"
+        required: true
+        default: true
+        type: boolean
+      remove_from_history:
+        description: "Remove target/latest entry from queue/history.json"
+        required: false
+        default: false
+        type: boolean
+      clear_inbox:
+        description: "Delete any stuck audio/sidecar files in inbox/ (keeps README.md)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  cleanup:
+    name: "Cleanup Staged Track & Artifacts"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Delete pending / stale GitHub artifacts
+        if: inputs.delete_artifacts == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, subprocess
+
+          repo = os.environ["REPO"]
+          res = subprocess.run(
+              ["gh", "api", f"repos/{repo}/actions/artifacts?per_page=100"],
+              capture_output=True, text=True, check=True,
+          )
+          artifacts = json.loads(res.stdout).get("artifacts") or []
+          deleted = 0
+          for art in artifacts:
+              name = art.get("name", "")
+              if name == "amyai-pending-reel" or name.startswith("amyai-build-"):
+                  aid = art["id"]
+                  d = subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{aid}"],
+                      capture_output=True, text=True,
+                  )
+                  if d.returncode == 0:
+                      print(f"Deleted artifact: {name} (id={aid})")
+                      deleted += 1
+                  else:
+                      print(f"Warning: failed deleting {name} (id={aid}): {d.stderr.strip()}")
+          print(f"Total artifacts deleted: {deleted}")
+          EOF
+
+      - name: Reset queue/approval.json
+        if: inputs.reset_approval == true
+        run: |
+          echo "{}" > queue/approval.json
+          echo "Reset queue/approval.json to {}"
+
+      - name: Remove entry from queue/history.json
+        if: inputs.remove_from_history == true
+        env:
+          TARGET_TID: ${{ inputs.track_id }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib
+
+          p = pathlib.Path("queue/history.json")
+          entries = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+          tid = os.environ.get("TARGET_TID", "").strip()
+          if not entries:
+              print("queue/history.json is already empty.")
+          elif tid:
+              before = len(entries)
+              entries = [e for e in entries if str(e.get("id") or "").strip() != tid]
+              print(f"Removed {before - len(entries)} entry(s) matching track_id='{tid}'.")
+          else:
+              removed = entries.pop()
+              print(f"Removed latest entry: id='{removed.get('id')}', video_id='{removed.get('video_id')}'.")
+          p.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          EOF
+
+      - name: Clear stuck files in inbox/
+        if: inputs.clear_inbox == true
+        run: |
+          find inbox -maxdepth 1 -type f ! -name "README.md" ! -name ".gitkeep" -print -delete
+
+      - name: Commit cleanup changes
+        run: |
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A queue/approval.json queue/history.json inbox
+          if git diff --cached --quiet; then
+            echo "No repository file changes to commit."
+            exit 0
+          fi
+          git commit -m "chore: cleanup staged/stuck track state [skip ci]"
+          git pull --rebase --autostash origin main
+          git push
