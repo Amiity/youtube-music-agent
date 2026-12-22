@@ -137,6 +137,8 @@ jobs:
       - name: Initialize approval state
         id: meta
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           python scripts/approval_state.py init
           python - <<'EOF'
@@ -348,6 +350,23 @@ jobs:
           name: amyai-pending-reel
           path: build
 
+      - name: Verify target track matches artifact
+        if: steps.flags.outputs.should_publish_reels == 'true'
+        run: |
+          TID="${{ needs.stage.outputs.track_id }}"
+          VID="${{ needs.stage.outputs.video_id }}"
+          echo "=========================================="
+          echo "Target Track ID : $TID"
+          echo "Target Video ID : $VID"
+          echo "Target Artifact : amyai-pending-reel (same run)"
+          echo "Files in build/ :"
+          ls -lh build/
+          echo "=========================================="
+          if [ -n "$TID" ] && [ ! -f "build/${TID}_reel.mp4" ]; then
+            echo "::error::Expected Reel build/${TID}_reel.mp4 not found! Refusing to upload a wrong track."
+            exit 1
+          fi
+
       - name: Publish Reel to Instagram
         id: ig_publish
         continue-on-error: true
@@ -358,7 +377,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-        run: python scripts/ig_publish.py
+          TID: ${{ needs.stage.outputs.track_id }}
+        run: |
+          if [ -n "$TID" ]; then
+            python scripts/ig_publish.py --track-id "$TID"
+          else
+            python scripts/ig_publish.py
+          fi
 
       - name: Publish Reel to Facebook Page
         id: fb_publish
@@ -368,7 +393,13 @@ jobs:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-        run: python scripts/fb_publish.py
+          TID: ${{ needs.stage.outputs.track_id }}
+        run: |
+          if [ -n "$TID" ]; then
+            python scripts/fb_publish.py --track-id "$TID"
+          else
+            python scripts/fb_publish.py
+          fi
 
       - name: Publish Reel as YouTube Short
         id: yt_short_publish
@@ -378,7 +409,13 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-        run: python scripts/yt_publish_short.py
+          TID: ${{ needs.stage.outputs.track_id }}
+        run: |
+          if [ -n "$TID" ]; then
+            python scripts/yt_publish_short.py --track-id "$TID"
+          else
+            python scripts/yt_publish_short.py
+          fi
 
       - name: Record per-platform published flags
         if: steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'

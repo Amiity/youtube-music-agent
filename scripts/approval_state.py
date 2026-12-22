@@ -58,6 +58,7 @@ def cmd_init() -> None:
         "ig_published": False,
         "fb_published": False,
         "short_published": False,
+        "stage_run_id": os.getenv("GITHUB_RUN_ID", "").strip(),
         "staged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     _save_state(state)
@@ -100,6 +101,8 @@ def cmd_check(mode: str) -> None:
     _write_output("should_publish_reels", "true" if should_reels else "false")
     _write_output("track_id", str(state.get("track_id") or ""))
     _write_output("video_id", str(state.get("video_id") or ""))
+    _write_output("stage_run_id", str(state.get("stage_run_id") or ""))
+    _write_output("title", str(state.get("title") or ""))
 
 
 def cmd_mark_published(target: str) -> None:
