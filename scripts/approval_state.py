@@ -88,9 +88,9 @@ def cmd_check(mode: str) -> None:
     short_ok = reels_approved and not bool(state.get("short_published"))
 
     should_yt = mode in {"youtube", "all"} and yt_ok
-    should_ig = mode in {"reels", "all"} and ig_ok
-    should_fb = mode in {"reels", "all"} and fb_ok
-    should_short = mode in {"reels", "all"} and short_ok
+    should_ig = mode in {"reels", "all", "ig"} and ig_ok
+    should_fb = mode in {"reels", "all", "fb"} and fb_ok
+    should_short = mode in {"reels", "all", "short"} and short_ok
     should_reels = should_ig or should_fb or should_short
 
     _write_output("should_publish_yt", "true" if should_yt else "false")
@@ -139,7 +139,7 @@ def main() -> int:
     p_app.add_argument("--target", choices=["youtube", "reels", "both"], default="both")
 
     p_chk = sub.add_parser("check")
-    p_chk.add_argument("--mode", choices=["youtube", "reels", "all"], required=True)
+    p_chk.add_argument("--mode", choices=["youtube", "reels", "all", "ig", "fb", "short"], required=True)
 
     p_mark = sub.add_parser("mark-published")
     p_mark.add_argument("--target", choices=["youtube", "ig", "fb", "short", "reels", "both"], required=True)

@@ -9,9 +9,12 @@ on:
         default: "all"
         type: choice
         options:
+          - all
           - youtube
           - reels
-          - all
+          - ig
+          - fb
+          - short
 
 permissions:
   contents: write
