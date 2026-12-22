@@ -1,17 +1,15 @@
-{bpm_min}–{bpm_max} BPM modern Hindi indie-pop and contemporary pop-R&B. Crisp, clean, radio-ready commercial mix with ZERO lo-fi crackle, ZERO rain sounds, and NO muffled vintage textures. Key: A minor (bright, modern, emotional pop-R&B feel).
+{bpm_min}–{bpm_max} BPM modern Hindi indie-pop. Crisp, clean, uncluttered mix with ZERO lo-fi crackle, ZERO rain sounds, and NO muffled vintage textures. Key: A minor (warm, emotional, clear pop feel).
 
 Target duration: 2.5 to 3.5 minutes.
 
 Structure & Groove:
-- Intro (0:00–0:14): Clean, bright rhythmic finger-picked electric/acoustic guitar riff with subtle modern synth pluck, catchy and immediately groovy. At 0:07, drop a tight, punchy dry kick, crisp snappy clap/rimshot, and bouncy swung hi-hat pocket with a smooth round 808-style sub-bass.
-- Verse 1: Close-mic, crystal-clear youthful male pop tenor vocal, smooth modern melodic R&B phrasing with subtle glossy polish, sitting right on top of the dry guitar and rimshot groove.
-- Pre-Chorus: Hi-hats open slightly, subtle airy vocal harmony pad builds anticipation for 4 bars.
-- Chorus: Full infectious mid-tempo pop-R&B bounce—tight punchy kick, crisp snare/clap, melodic sliding bassline, bright sparkling synth pluck counter-melody, and a soaring, catchy, earworm vocal hook with clean doubled harmonies.
-- Verse 2: Beat stays bouncy with guitar riff and bass, drums drop out for the first 2 lines then snap right back in.
-- Bridge: Brief airy breakdown with clean keys and emotional falsetto/head-voice lift.
-- Final Chorus: Full crisp energy with ad-libs and lush modern stereo backing vocals.
-- Outro: Clean fade riding the catchy intro guitar pluck and soft sub-bass pulse.
+- Intro (0:00–0:10): Clean finger-picked acoustic/electric guitar motif, warm and simple. At 0:06, bring in a steady dry kick, crisp rimshot/snare, and round sub-bass.
+- Verse 1: Dry, centered, forward South Asian male tenor lead vocal with clear syllable articulation and minimal reverb. Simple guitar, kick, and bass accompaniment so every consonant cuts through clearly.
+- Pre-Chorus: Subtle lift with soft chord sustain, keeping the lead vocal uncluttered and dry.
+- Chorus: Infectious mid-tempo indie-pop groove — steady kick, crisp snare, clean guitar hook, soft synth pulse, and a clear, memorable lead vocal hook (no heavy vocal stacks or smearing effects).
+- Verse 2: Stripped-back steady groove with guitar and bass, drums drop out for the first 2 lines then return cleanly.
+- Bridge: Brief intimate breakdown with soft keys and clear, steady chest-voice delivery (no heavy falsetto runs or melisma).
+- Final Chorus: Full balanced energy with a clean, crisp lead vocal right in front.
+- Outro: Clean fade riding the intro guitar motif and soft bass pulse.
 
-Mix: Ultra-clean, dry, punchy, commercial modern Indian indie-pop production. Bright airy top end, tight controlled low end, forward polished vocals.
-
-Vocal diction: Clear Hindi vocal diction, authentic South Asian pronunciation, open vowels, smooth phrasing, no Western accent.
+Mix: Clean, dry, balanced modern Indian indie-pop production. Forward dry centered lead vocal, crisp consonant articulation, minimal reverb, no melisma, no Western accent.

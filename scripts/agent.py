@@ -1,4 +1,4 @@
-"""Daily automation agent for Kishvaz (dreamy Hindi indie-pop / lo-fi R&B).
+"""Daily automation agent for Amyai (modern Hindi indie-pop / R&B).
 
 All editable creative controls live outside Python code:
 - config/channel.json                (models, bpm_range, genre_pool, cover_image, privacy_status)
@@ -122,10 +122,10 @@ class ChannelConfig(BaseModel):
     contains_synthetic_media: bool = True
     category_id: str = "10"
     default_language: str = "hi"
-    lyria_lyric_mode: str = "phonetic"
+    lyria_lyric_mode: str = "romanized"
     vocal_diction_tag: str = (
-        "Clear Hindi vocal diction, authentic South Asian pronunciation, "
-        "open vowels, smooth phrasing, no Western accent."
+        "Clear Hindi vocal diction, authentic South Asian pronunciation, dry centered lead vocal, "
+        "crisp consonant articulation, open vowels, minimal reverb, no melisma, no Western accent."
     )
     fetch_comments: bool = False
     min_duration_for_timestamps_sec: float = 45.0
@@ -920,8 +920,14 @@ def select_poetic_keywords(
     return random.sample(available, k=min(target, len(available)))
 
 
-def sanitize_lyria_lyrics(lyrics: str) -> str:
-    """Clean lyrics for clearer Lyria vocal pronunciation while keeping [Section] tags intact."""
+def sanitize_lyria_lyrics(lyrics: str, mode: str = "romanized") -> str:
+    """Clean lyrics for clearer Lyria vocal pronunciation while preserving [Section] tags.
+
+    In 'devanagari' mode, Latin apostrophe/period regexes are bypassed so native script
+    and danda punctuation are never altered. In 'romanized' mode, intra-word syllable
+    hyphens (e.g. 'kha-mo-shi') are joined so the singer phrases words smoothly.
+    """
+    is_devanagari = mode.strip().lower() == "devanagari"
     cleaned_lines: list[str] = []
     for raw_line in lyrics.splitlines():
         line = raw_line.strip()
@@ -931,9 +937,12 @@ def sanitize_lyria_lyrics(lyrics: str) -> str:
         if line.startswith("[") and line.endswith("]"):
             cleaned_lines.append(line)
             continue
-        # Remove apostrophes inside words (e.g., don't split syllables awkwardly).
+        if is_devanagari:
+            cleaned_lines.append(re.sub(r"\s{2,}", " ", line).strip())
+            continue
         line = re.sub(r"(?<=\w)['’`](?=\w)", "", line)
-        # Convert mid-line periods into commas for breath pauses (preserve trailing ellipses).
+        if mode.strip().lower() == "romanized":
+            line = re.sub(r"(?<=[A-Za-z])-(?=[A-Za-z])", "", line)
         trailing_dots = ""
         if line.endswith("..."):
             trailing_dots = "..."
@@ -1037,10 +1046,10 @@ def generate_track_plan(
     )
 
     lyria_lyric_mode = str(
-        overrides.get("lyria_lyric_mode") or config.lyria_lyric_mode or "phonetic"
+        overrides.get("lyria_lyric_mode") or config.lyria_lyric_mode or "romanized"
     ).strip().lower()
-    if lyria_lyric_mode not in {"phonetic", "devanagari"}:
-        lyria_lyric_mode = "phonetic"
+    if lyria_lyric_mode not in {"romanized", "devanagari", "phonetic"}:
+        lyria_lyric_mode = "romanized"
 
     system_instruction = _render_template(
         lyrics_system_template,
@@ -1114,15 +1123,14 @@ def generate_track_plan(
         "- lyrics: clean, readable Hinglish lyrics incorporating all selected keywords naturally, "
         "with a catchy 2-line hook in [Chorus] (6-9 syllables/line for 88-95 BPM, 8-12 for 95-105 BPM).\n"
         f"- lyria_lyrics: exact same song formatted for Lyria AI vocals in '{lyria_lyric_mode}' mode "
-        "(phonetic respelling with hyphens & open vowels like 'Cheh-raa tay-raa kho-yaa raat mein, "
-        "al-faaz may-ray dil kay' OR Devanagari script with English [Verse]/[Chorus] tags; "
-        "no apostrophes inside words, commas for mid-line pauses).\n"
+        "(romanized: clean natural Hinglish with NO hyphens inside words, e.g. 'Raat bhar teri yaad aati hai'; "
+        "devanagari: pure Devanagari script with English [Verse]/[Chorus] tags; "
+        "no English filler words inside sung lines, no apostrophes inside words, commas for mid-line pauses).\n"
         "- featured_lyrics: exactly 4 poetic lines lifted directly from lyrics.\n"
         f"- description_hook: fresh 2-3 sentence opening hook starting with: "
-        f"\"Listen to \\\"{{track_title}}\\\" by {config.channel_name} — a smooth, dreamy romantic "
-        "Hindi indie-pop & modern R&B song\" followed by track-specific atmosphere, plus a line "
-        "mentioning Mitraz, Anuv Jain, and modern Hindi lo-fi love songs.\n"
-        f"- hashtags: 8-10 relevant hashtags always including {required_tags_str}, and "
+        f"\"Listen to \\\"{{track_title}}\\\" by {config.channel_name} — a smooth, modern romantic "
+        "Hindi indie-pop & R&B song\" followed by track-specific atmosphere.\n"
+        f"- hashtags: 5-6 relevant hashtags always including {required_tags_str}, and "
         "#{TrackTitleNoSpaces}.\n"
         f"- music_prompt: follow this direction closely — {music_direction}"
     )
@@ -1891,7 +1899,7 @@ def slugify_track_id(title: str) -> str:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Kishvaz daily YouTube music agent.")
+    parser = argparse.ArgumentParser(description="Amyai daily YouTube music agent.")
     parser.add_argument(
         "--track-id",
         default="",
@@ -2055,7 +2063,10 @@ def main() -> int:
     else:
         lyria_model = resolve_lyria_model(config)
         lyria_prompt = ensure_vocal_diction_tag(plan.music_prompt, config.vocal_diction_tag)
-        lyria_lyrics_input = sanitize_lyria_lyrics(plan.lyria_lyrics or plan.lyrics)
+        active_lyric_mode = str(
+            overrides.get("lyria_lyric_mode") or config.lyria_lyric_mode or "romanized"
+        ).strip().lower()
+        lyria_lyrics_input = sanitize_lyria_lyrics(plan.lyria_lyrics or plan.lyrics, mode=active_lyric_mode)
         wav_path = generate_audio_track(
             track_id=track_id,
             music_prompt=lyria_prompt,
