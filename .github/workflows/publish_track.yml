@@ -327,7 +327,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Check per-platform published flags
+        id: flags
+        run: python3 scripts/approval_state.py check --mode reels
+
       - name: Download staged Reel artifact from this run
+        if: steps.flags.outputs.should_publish_reels == 'true'
         uses: actions/download-artifact@v4
         with:
           name: amyai-pending-reel
@@ -336,6 +341,7 @@ jobs:
       - name: Publish Reel to Instagram
         id: ig_publish
         continue-on-error: true
+        if: steps.flags.outputs.should_publish_ig == 'true'
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
@@ -347,6 +353,7 @@ jobs:
       - name: Publish Reel to Facebook Page
         id: fb_publish
         continue-on-error: true
+        if: steps.flags.outputs.should_publish_fb == 'true'
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
@@ -356,23 +363,32 @@ jobs:
       - name: Publish Reel as YouTube Short
         id: yt_short_publish
         continue-on-error: true
+        if: steps.flags.outputs.should_publish_short == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: python scripts/yt_publish_short.py
 
-      - name: Mark Reels published
+      - name: Record per-platform published flags
         if: steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
         run: |
-          python3 scripts/approval_state.py mark-published --target reels
+          if [ "${{ steps.ig_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target ig
+          fi
+          if [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target fb
+          fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target short
+          fi
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add queue/approval.json
           if git diff --cached --quiet; then
             exit 0
           fi
-          git commit -m "chore: mark reels published [skip ci]"
+          git commit -m "chore: update per-platform published flags [skip ci]"
           git push
 
       - name: Report social publish failure

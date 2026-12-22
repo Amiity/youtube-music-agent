@@ -55,6 +55,9 @@ def cmd_init() -> None:
         "youtube_published": False,
         "reels_approved": False,
         "reels_published": False,
+        "ig_published": False,
+        "fb_published": False,
+        "short_published": False,
         "staged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     _save_state(state)
@@ -79,12 +82,21 @@ def cmd_approve(target: str) -> None:
 def cmd_check(mode: str) -> None:
     state = _load_json(APPROVAL_PATH, {})
     yt_ok = bool(state.get("youtube_approved")) and not bool(state.get("youtube_published"))
-    reels_ok = bool(state.get("reels_approved")) and not bool(state.get("reels_published"))
+    reels_approved = bool(state.get("reels_approved")) and not bool(state.get("reels_published"))
+    ig_ok = reels_approved and not bool(state.get("ig_published"))
+    fb_ok = reels_approved and not bool(state.get("fb_published"))
+    short_ok = reels_approved and not bool(state.get("short_published"))
 
     should_yt = mode in {"youtube", "all"} and yt_ok
-    should_reels = mode in {"reels", "all"} and reels_ok
+    should_ig = mode in {"reels", "all"} and ig_ok
+    should_fb = mode in {"reels", "all"} and fb_ok
+    should_short = mode in {"reels", "all"} and short_ok
+    should_reels = should_ig or should_fb or should_short
 
     _write_output("should_publish_yt", "true" if should_yt else "false")
+    _write_output("should_publish_ig", "true" if should_ig else "false")
+    _write_output("should_publish_fb", "true" if should_fb else "false")
+    _write_output("should_publish_short", "true" if should_short else "false")
     _write_output("should_publish_reels", "true" if should_reels else "false")
     _write_output("track_id", str(state.get("track_id") or ""))
     _write_output("video_id", str(state.get("video_id") or ""))
@@ -96,7 +108,22 @@ def cmd_mark_published(target: str) -> None:
     if target in {"youtube", "both"}:
         state["youtube_published"] = True
         state["youtube_published_at"] = now
+    if target == "ig":
+        state["ig_published"] = True
+        state["ig_published_at"] = now
+    if target == "fb":
+        state["fb_published"] = True
+        state["fb_published_at"] = now
+    if target == "short":
+        state["short_published"] = True
+        state["short_published_at"] = now
     if target in {"reels", "both"}:
+        state["reels_published"] = True
+        state["ig_published"] = True
+        state["fb_published"] = True
+        state["short_published"] = True
+        state["reels_published_at"] = now
+    elif state.get("ig_published") and state.get("fb_published") and state.get("short_published"):
         state["reels_published"] = True
         state["reels_published_at"] = now
     _save_state(state)
@@ -115,7 +142,7 @@ def main() -> int:
     p_chk.add_argument("--mode", choices=["youtube", "reels", "all"], required=True)
 
     p_mark = sub.add_parser("mark-published")
-    p_mark.add_argument("--target", choices=["youtube", "reels", "both"], required=True)
+    p_mark.add_argument("--target", choices=["youtube", "ig", "fb", "short", "reels", "both"], required=True)
 
     args = parser.parse_args()
     if args.cmd == "init":

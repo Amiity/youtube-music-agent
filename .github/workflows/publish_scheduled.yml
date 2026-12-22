@@ -92,7 +92,7 @@ jobs:
       - name: Publish approved Reel to Instagram
         id: ig_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_reels == 'true'
+        if: steps.approval.outputs.should_publish_ig == 'true'
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
@@ -110,7 +110,7 @@ jobs:
       - name: Publish approved Reel to Facebook Page
         id: fb_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_reels == 'true'
+        if: steps.approval.outputs.should_publish_fb == 'true'
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
@@ -120,7 +120,7 @@ jobs:
       - name: Publish approved Reel as YouTube Short
         id: yt_short_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_reels == 'true'
+        if: steps.approval.outputs.should_publish_short == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
@@ -133,8 +133,14 @@ jobs:
           if [ "${{ steps.yt_pub.outcome }}" = "success" ]; then
             python3 scripts/approval_state.py mark-published --target youtube
           fi
-          if [ "${{ steps.ig_publish.outcome }}" = "success" ] || [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target reels
+          if [ "${{ steps.ig_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target ig
+          fi
+          if [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target fb
+          fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target short
           fi
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
