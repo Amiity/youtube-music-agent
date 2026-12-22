@@ -87,7 +87,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v6
         with:
           run_id: ${{ steps.approval.outputs.stage_run_id }}
-          name: amyai-pending-reel
+          name: ${{ steps.approval.outputs.artifact_name || 'amyai-pending-reel' }}
           path: build
           if_no_artifact_found: warn
 
@@ -96,7 +96,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v6
         with:
           workflow: publish_track.yml
-          name: amyai-pending-reel
+          name: ${{ steps.approval.outputs.artifact_name || 'amyai-pending-reel' }}
           path: build
           if_no_artifact_found: warn
 

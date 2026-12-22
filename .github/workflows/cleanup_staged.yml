@@ -60,7 +60,7 @@ jobs:
           deleted = 0
           for art in artifacts:
               name = art.get("name", "")
-              if name == "amyai-pending-reel" or name.startswith("amyai-build-"):
+              if name == "amyai-pending-reel" or name.startswith("amyai-"):
                   aid = art["id"]
                   d = subprocess.run(
                       ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{aid}"],

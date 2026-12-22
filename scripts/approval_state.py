@@ -59,6 +59,7 @@ def cmd_init() -> None:
         "fb_published": False,
         "short_published": False,
         "stage_run_id": os.getenv("GITHUB_RUN_ID", "").strip(),
+        "artifact_name": os.getenv("ARTIFACT_NAME", "amyai-pending-reel").strip(),
         "staged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     _save_state(state)
@@ -102,6 +103,7 @@ def cmd_check(mode: str) -> None:
     _write_output("track_id", str(state.get("track_id") or ""))
     _write_output("video_id", str(state.get("video_id") or ""))
     _write_output("stage_run_id", str(state.get("stage_run_id") or ""))
+    _write_output("artifact_name", str(state.get("artifact_name") or "amyai-pending-reel"))
     _write_output("title", str(state.get("title") or ""))
 
 

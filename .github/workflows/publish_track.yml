@@ -47,6 +47,7 @@ jobs:
       run: ${{ steps.check_inbox.outputs.run }}
       track_id: ${{ steps.meta.outputs.track_id }}
       video_id: ${{ steps.meta.outputs.video_id }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
 
     steps:
       - name: Check out repository
@@ -120,20 +121,6 @@ jobs:
             python scripts/make_reel.py
           fi
 
-      - name: Upload staged Reel / Short artifact
-        if: success() && steps.check_inbox.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: amyai-pending-reel
-          path: |
-            build/*_reel.mp4
-            build/*_reel_caption.txt
-            build/*_ig_cover.jpg
-            build/*_thumbnail.jpg
-          if-no-files-found: ignore
-          retention-days: 7
-          overwrite: true
-
       - name: Initialize approval state
         id: meta
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
@@ -143,11 +130,31 @@ jobs:
           python scripts/approval_state.py init
           python - <<'EOF'
           import json, os, pathlib
-          s = json.loads(pathlib.Path("queue/approval.json").read_text(encoding="utf-8"))
+          p = pathlib.Path("queue/approval.json")
+          s = json.loads(p.read_text(encoding="utf-8"))
+          tid = s.get("track_id", "")
+          art = f"amyai-{tid}" if tid else "amyai-pending-reel"
+          s["artifact_name"] = art
+          p.write_text(json.dumps(s, indent=2) + "\n", encoding="utf-8")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"track_id={s.get('track_id', '')}\n")
+              fh.write(f"track_id={tid}\n")
               fh.write(f"video_id={s.get('video_id', '')}\n")
+              fh.write(f"artifact_name={art}\n")
           EOF
+
+      - name: Upload staged Reel / Short artifact
+        if: success() && steps.check_inbox.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name || 'amyai-pending-reel' }}
+          path: |
+            build/*_reel.mp4
+            build/*_reel_caption.txt
+            build/*_ig_cover.jpg
+            build/*_thumbnail.jpg
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
 
       - name: Commit updated queue state
         if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
@@ -347,7 +354,7 @@ jobs:
         if: steps.flags.outputs.should_publish_reels == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: amyai-pending-reel
+          name: ${{ needs.stage.outputs.artifact_name || 'amyai-pending-reel' }}
           path: build
 
       - name: Verify target track matches artifact
@@ -355,10 +362,11 @@ jobs:
         run: |
           TID="${{ needs.stage.outputs.track_id }}"
           VID="${{ needs.stage.outputs.video_id }}"
+          ART="${{ needs.stage.outputs.artifact_name || 'amyai-pending-reel' }}"
           echo "=========================================="
           echo "Target Track ID : $TID"
           echo "Target Video ID : $VID"
-          echo "Target Artifact : amyai-pending-reel (same run)"
+          echo "Target Artifact : $ART (same run)"
           echo "Files in build/ :"
           ls -lh build/
           echo "=========================================="
