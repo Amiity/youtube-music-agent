@@ -21,6 +21,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import re
 import sys
 import urllib.error
@@ -213,7 +214,15 @@ def publish_reel_to_facebook(
     logger.info("Published Facebook Page Reel! video_id=%s | response=%s", video_id, finished)
 
     if youtube_video_id:
-        comment_msg = f"Full song out now on YouTube 🎧👉 https://youtu.be/{youtube_video_id}"
+        pool: list[str] = []
+        if CONFIG_PATH.exists():
+            try:
+                cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                pool = [str(c).strip() for c in (cfg.get("facebook_first_comments") or []) if str(c).strip()]
+            except Exception:
+                pool = []
+        template = random.choice(pool) if pool else "Full song out now on YouTube 🎧👉 https://youtu.be/{video_id}"
+        comment_msg = template.replace("{video_id}", youtube_video_id)
         try:
             comment_data = urllib.parse.urlencode(
                 {"message": comment_msg, "access_token": page_token}

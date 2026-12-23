@@ -29,6 +29,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import re
 import sys
 import time
@@ -348,7 +349,16 @@ def publish_reel_to_instagram(
 
     logger.info("Published Instagram Reel! Media ID: %s %s", media_id, f"({permalink})" if permalink else "")
 
-    first_comment = os.getenv("IG_FIRST_COMMENT", DEFAULT_FIRST_COMMENT).strip()
+    first_comment = os.getenv("IG_FIRST_COMMENT", "").strip()
+    if not first_comment:
+        pool: list[str] = []
+        if CONFIG_PATH.exists():
+            try:
+                cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                pool = [str(c).strip() for c in (cfg.get("instagram_first_comments") or []) if str(c).strip()]
+            except Exception:
+                pool = []
+        first_comment = random.choice(pool) if pool else DEFAULT_FIRST_COMMENT
     if first_comment:
         try:
             comment_params = urllib.parse.urlencode(

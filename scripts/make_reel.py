@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import math
+import random
 import re
 import struct
 import subprocess
@@ -421,8 +422,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--clip-sec",
         type=int,
-        default=38,
-        help="Target Reel duration in seconds (default: 38, right in the 30-45s sweet spot).",
+        default=None,
+        help="Target Reel duration in seconds (default: random 35-42s so every Reel feels natural).",
     )
     parser.add_argument(
         "--start-sec",
@@ -464,8 +465,14 @@ def main() -> int:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
 
     rms = analyze_wav_rms(wav_path, window_sec=1.0)
+    target_clip_sec = args.clip_sec if args.clip_sec is not None else random.randint(35, 42)
+    logger.info(
+        "Selected Reel duration: %ds (%s).",
+        target_clip_sec,
+        "manual" if args.clip_sec is not None else "random 35-42s",
+    )
     if args.start_sec is not None:
-        clip_sec = min(args.clip_sec, max(1, len(rms) - args.start_sec))
+        clip_sec = min(target_clip_sec, max(1, len(rms) - args.start_sec))
         segment = {
             "start_sec": args.start_sec,
             "duration_sec": clip_sec,
@@ -477,7 +484,7 @@ def main() -> int:
         }
         logger.info("Using manual clip start at %s (%ds).", _fmt_mmss(args.start_sec), clip_sec)
     else:
-        segment = find_best_buildup_segment(rms, clip_sec=args.clip_sec)
+        segment = find_best_buildup_segment(rms, clip_sec=target_clip_sec)
         logger.info(
             "Detected best slow->high segment: %s–%s (of %s) | buildup_rms=%.4f -> peak_rms=%.4f (rise=%.2fx)",
             _fmt_mmss(segment["start_sec"]),
