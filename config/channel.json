@@ -2,7 +2,7 @@
   "channel_name": "Amyai",
   "text_model": "gemini-3.5-flash-lite",
   "lyria_model": "lyria-4",
-  "bpm_range": [88, 102],
+  "bpm_range": [80, 90],
   "genre_pool": [
     "Modern Hindi Indie-Pop / Pop-R&B",
     "Contemporary Desi Indie-Pop",
@@ -17,7 +17,7 @@
   "image_model": "gemini-nano-banana-3",
   "image_size": "2K",
   "enable_visualizer": true,
-  "visualizer_style": "aura",
+  "visualizer_style": "radial_bars",
   "visualizer_palette": "neon",
   "upload_generated_thumbnail": true,
   "cover_scenes": {
@@ -45,7 +45,12 @@
   "contains_synthetic_media": true,
   "category_id": "10",
   "default_language": "hi",
-  "lyria_lyric_mode": "devanagari",
+  "lyria_lyric_mode": "romanized",
+  "music_style": "random",
+  "music_styles": {
+    "indie_pop": "prompts/styles/indie_pop.txt",
+    "romantic_ballad": "prompts/styles/romantic_ballad.txt"
+  },
   "vocal_diction_tag": "Clear Hindi vocal diction, authentic South Asian pronunciation, dry centered lead vocal, crisp consonant articulation, open vowels, minimal reverb, no melisma, no Western accent.",
   "fetch_comments": false,
   "min_duration_for_timestamps_sec": 45,
@@ -53,8 +58,8 @@
   "keyword_history_window": 3,
   "required_hashtags": [
     "#Amyai",
-    "#Music",
-    "#reelsindia"
+    "#HindiIndiePop",
+    "#HindiMusic"
   ],
   "fallback_hashtags": [
     "#HindiLoFi",
@@ -64,5 +69,38 @@
     "#LateNightVibes",
     "#DesiIndie"
   ],
-  "reel_hashtags": []
+  "youtube_hashtags": [
+    "#Amyai",
+    "#HindiIndiePop",
+    "#HindiMusic",
+    "#LateNightVibes",
+    "#DesiIndie"
+  ],
+  "instagram_hashtags": [
+    "#Amyai",
+    "#HindiIndiePop",
+    "#reelsindia",
+    "#LateNightVibes"
+  ],
+  "facebook_hashtags": [
+    "#Amyai",
+    "#HindiIndiePop",
+    "#HindiMusic",
+    "#LateNightVibes"
+  ],
+  "shorts_hashtags": [
+    "#Amyai",
+    "#HindiIndiePop",
+    "#Shorts",
+    "#HindiMusic"
+  ],
+  "youtube_title_hooks": [
+    "Late Night Drive Song",
+    "Romantic Love Song",
+    "Chill Indie Pop",
+    "Soulful Love Song",
+    "Midnight Vibes Song",
+    "New Love Song 2026",
+    "Soft Romantic Ballad"
+  ]
 }

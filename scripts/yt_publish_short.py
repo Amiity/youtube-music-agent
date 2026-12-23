@@ -62,13 +62,25 @@ def build_short_metadata(track_id: str, info: dict[str, Any], caption_text: str)
     yt_video_id = str(info.get("video_id") or "").strip()
     link_line = f"Full song: https://youtu.be/{yt_video_id}\n\n" if yt_video_id else ""
     base_caption = _clean_caption(caption_text)
+    shorts_cfg_tags = [
+        (str(h).strip() if str(h).strip().startswith("#") else f"#{str(h).strip()}")
+        for h in (cfg.get("shorts_hashtags") or [])
+        if str(h).strip()
+    ]
+    if shorts_cfg_tags:
+        cap_lines = base_caption.rstrip().splitlines()
+        if cap_lines and all(w.startswith("#") for w in cap_lines[-1].split()):
+            cap_lines[-1] = " ".join(shorts_cfg_tags[:5])
+        else:
+            cap_lines.extend(["", " ".join(shorts_cfg_tags[:5])])
+        base_caption = "\n".join(cap_lines).strip()
     if "#shorts" not in base_caption.lower():
         base_caption = f"{base_caption}\n\n#Shorts".strip()
     description = f"{link_line}{base_caption}".strip()[:5000]
 
     cfg_tags = [
         str(h).strip().lstrip("#")
-        for h in [*(cfg.get("required_hashtags") or []), *(cfg.get("fallback_hashtags") or [])]
+        for h in (shorts_cfg_tags or [*(cfg.get("required_hashtags") or []), *(cfg.get("fallback_hashtags") or [])])
         if str(h).strip()
     ]
     short_tags: list[str] = []

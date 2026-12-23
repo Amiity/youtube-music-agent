@@ -1,6 +1,6 @@
-# Amyai — Automated Hindi Indie-Pop / Lo-Fi R&B Music Agent
+# Amyai — Automated Music Production & Multi-Platform Release Pipeline
 
-Daily Python automation that generates original Hindi-Urdu indie-pop / lo-fi R&B tracks with **Gemini + Lyria**, creates per-track **Nano Banana 3** cover artwork, renders crisp `1920×1080` YouTube videos with an **audio-reactive `aura` visualizer**, builds matching `9:16` **Instagram & Facebook Reels** with custom zero-cost thumbnails, and publishes automatically via **GitHub Actions**.
+Automates **YouTube (`1920×1080` + Shorts)**, **Instagram Reels**, and **Facebook Page Reels** from either your own uploaded MP3s (`inbox/`) or optional on-demand AI tracks (**Gemini + Lyria**), with **per-song isolated pipelines**, **manual approval gates**, **exact IST release timers**, and a **daily 4:00 PM IST HTML digest email**.
 
 ---
 
@@ -9,173 +9,136 @@ Daily Python automation that generates original Hindi-Urdu indie-pop / lo-fi R&B
 ```text
 .
 ├── .github/workflows/
-│   ├── publish_track.yml        # Daily cron (12:30 UTC / 18:00 IST), inbox push, & manual trigger
-│   └── test_ig.yml              # Manual Instagram-only smoke test (10s sample Reel)
+│   ├── publish_track.yml        # Scan inbox/ & run isolated per-song matrix prepare jobs
+│   ├── release_song.yml         # Per-song approval + 5:58 PM / 7:57 / 8:27 PM IST release
+│   ├── publish_scheduled.yml    # Manual immediate publish by track/artifact & platform
+│   ├── daily_digest.yml         # 4:00 PM IST HTML approval digest email
+│   ├── cleanup_staged.yml       # Delete exact artifact or remove stuck track_id from queues
+│   ├── approve_release.yml      # Legacy manual approval helper (superseded by release_song.yml)
+│   └── test_ig.yml              # Manual Instagram smoke test (10s Reel)
 ├── assets/
 │   ├── amyai_logo.png           # Circular channel logo (centered in aura / corner on still covers)
 │   └── cover_base.mp4           # Fallback looping video cover if cover generation is disabled
 ├── config/
-│   └── channel.json             # Models, BPM, scenes, visualizer, privacy, hashtags, toggles
+│   └── channel.json             # Models, BPM, styles, scenes, visualizer, per-platform hashtags, SEO title hooks
 ├── data/
-│   └── keywords.json            # 24 poetic Hindi-Urdu keywords (3–4 unused picked per track)
+│   └── keywords.json            # 40 poetic Hindi-Urdu keywords (3–4 unused picked per AI track)
 ├── inbox/
-│   └── README.md                # Mobile upload instructions (push audio to auto-publish)
+│   └── README.md                # Upload 1, 2, or 3+ MP3s to trigger isolated prepare pipelines
 ├── prompts/
-│   ├── lyrics_system.txt        # Gemini songwriting & phonetic pronunciation instructions
-│   ├── music_prompt.txt         # Lyria sonic direction template
+│   ├── lyrics_system.txt        # Gemini songwriting & Devanagari/Romanized lyric rules
+│   ├── music_prompt.txt         # Fallback Lyria prompt (used only if music_styles is empty)
+│   ├── styles/                  # Active configurable music styles (indie_pop, romantic_ballad)
 │   ├── description_template.txt # YouTube description layout (timestamps, lyrics, CTA, hashtags)
-│   ├── cover_prompt.txt         # Locked wide-angle cinematic cover prompt template
-│   └── templates/               # Artist-free Lyria style templates (indie-pop, Punjabi trap-pop)
+│   └── cover_prompt.txt         # Locked wide-angle cinematic cover prompt template
 ├── queue/
-│   ├── history.json             # Auto-updated log of uploaded tracks, video_ids, keywords & scenes
-│   ├── next_track.json          # Optional one-shot overrides (auto-archived & cleared on upload)
-│   └── archive/                 # Archived next_track.json overrides after upload
+│   ├── pending.json             # Multi-song queue with per-platform flags (yt/ig/fb/short)
+│   ├── approval.json            # Backwards-compatible mirror of the latest staged track
+│   └── history.json             # Uploaded track log (prevents repeating titles/keywords/scenes)
 ├── scripts/
-│   ├── yt_auth.py               # One-time OAuth helper to print YouTube refresh tokens
-│   ├── agent.py                 # Main daily pipeline (plan, audio, cover, video, YouTube upload)
-│   ├── render_aura_viz.py       # 2x-supersampled audio-reactive visualizer (aura/radial/silk/abstract)
+│   ├── yt_auth.py               # One-time OAuth helper (includes youtube scope for public flip)
+│   ├── agent.py                 # Plan, audio/inbox conversion, cover, aura video, YT unlisted upload
+│   ├── render_aura_viz.py       # 2x-supersampled LANCZOS audio-reactive visualizer
 │   ├── make_thumbnail.py        # Zero-cost Pillow thumbnails & Reel overlay ('PRESENTS BY AMYAI')
-│   ├── make_reel.py             # 9:16 uncropped slow->high Reel builder (matching aura visualizer)
+│   ├── make_reel.py             # 9:16 uncropped Reel builder (reuses YouTube MP4 — no re-render)
 │   ├── ig_publish.py            # Instagram Graph API publisher (AI label + first comment)
-│   └── fb_publish.py            # Facebook Page Reels publisher (3-step upload + first comment)
+│   ├── fb_publish.py            # Facebook Page Reels publisher (3-step upload + first comment)
+│   ├── yt_publish_short.py      # YouTube Shorts uploader (reuses 9:16 Reel MP4)
+│   ├── yt_make_public.py        # Flips unlisted YouTube video to public at 5:58 PM IST
+│   ├── approval_state.py        # Multi-song queue manager (pending.json + approval.json)
+│   ├── notify_email.py          # Single-track review email (with #artifacts link)
+│   ├── send_daily_digest.py     # 4:00 PM IST HTML approval digest email
+│   └── gcs_stage.py             # Optional GCS staging (skipped automatically if unset)
+├── TESTING.md                   # Local testing guide (audio-only, 8–10s Reels, new genre/repo setup)
 ├── client_secret.json           # Local OAuth file (git-ignored)
 ├── .env                         # Local secrets (git-ignored)
-├── build/                       # Generated .json / .wav / .jpg / .mp4 files (git-ignored)
-├── TESTING.md                   # Local testing guide (8-10s Reels, genre tests, new repo setup)
-├── requirements.txt
+├── build/                       # Generated artifacts (git-ignored)
+└── requirements.txt
 ```
+
+---
+
+## Connected Pipeline Flow & Job Counts
+
+```text
+Upload song1.mp3, song2.mp3, song3.mp3 → inbox/   (or manual generate_with_ai=true)
+                    │
+                    ▼
+[publish_track.yml]  "Prepare Inbox Songs (Per-Song Matrix)"
+  • Job 1: Scan Inbox Queue (outputs matrix list)
+  • Job 2: Prepare: <song> (max-parallel: 1, fail-fast: false)
+      - Converts MP3 → WAV (skips Lyria — $0 music cost!)
+      - Generates 2K cover, 2x LANCZOS aura video, YT thumbnail, uploads YT UNLISTED
+      - Builds uncropped 9:16 Reel (reuses YT MP4) + IG cover + caption
+      - Uploads its OWN isolated artifact: amyai-<track_id>
+      - Records track in queue/pending.json, clears MP3 from inbox/, sends review email
+      - Spawns its OWN independent Release pipeline:
+                    │
+        ┌───────────┼───────────┐
+        ▼           ▼           ▼
+   Release:     Release:    Release:
+    song1        song2       song3
+  [release_song.yml] — 3 jobs per song:
+    Job 1: Awaiting Approval (environment: release-approval — 0 runner time)
+    Job 2: Publish YouTube   (waits until 5:58 PM IST → unlisted → PUBLIC)
+    Job 3: Publish Reels     (waits until 7:57 PM Mon–Fri / 8:27 PM Sat–Sun IST
+                              → downloads exact amyai-<track_id> artifact
+                              → posts IG, FB & YouTube Short with per-platform flags)
+```
+
+### Active Workflows
+
+| Workflow File | Jobs | Trigger | Purpose |
+| --- | --- | --- | --- |
+| `publish_track.yml` | **1 scan + 1/song** | Push to `inbox/**` or manual (`generate_with_ai`, `track_id`, `dry_run`) | Prepares each song in isolation with its own `amyai-<track_id>` artifact |
+| `release_song.yml` | **3 jobs/song** | Auto-spawned per song | `1. Awaiting Approval` → `2. Publish YouTube (5:58 PM IST)` → `3. Publish Reels & Short (7:57 / 8:27 PM IST)` |
+| `publish_scheduled.yml` | **1 job** | Manual only | Immediate publish by `track` / artifact name + `target` (`all`, `youtube`, `reels`, `shorts`, `facebook`, `instagram`) |
+| `daily_digest.yml` | **1 job** | 4:00 PM IST (`cron-job.org` or GitHub cron) | Visual HTML email listing every song waiting for approval with status badges |
+| `cleanup_staged.yml` | **1 job** | Manual only | Delete exact `artifact_name` or remove exact `track_id` from `history.json` + `pending.json` |
+| `test_ig.yml` | **1 job** | Manual only | Quick 10s Instagram Reel smoke test |
+
+---
+
+## Configuration (`config/channel.json`)
+
+- **Music styles:** `"music_style": "random"` (or `"indie_pop"`, `"romantic_ballad"`) mapped in `"music_styles"`.
+- **Lyric mode:** `"lyria_lyric_mode": "devanagari"` (or `"romanized"`).
+- **SEO YouTube titles:** `"youtube_title_hooks"` rotates high-search phrases (`{track_title} | {channel_name} | {hook} | Official Audio`). Track titles stay strictly **1–2 words** for clean thumbnails.
+- **Per-platform hashtags:**
+  - `youtube_hashtags` — reference list for full YouTube songs
+  - `required_hashtags` & `fallback_hashtags` — enforced/filler tags on full YouTube songs
+  - `instagram_hashtags` — applied by `ig_publish.py` (max 4)
+  - `facebook_hashtags` — applied by `fb_publish.py` (max 5)
+  - `shorts_hashtags` — applied by `yt_publish_short.py` (max 5 + Short tags)
+
+---
+
+## GitHub Actions Setup
+
+### Repository Secrets (`Settings → Secrets and variables → Actions → Secrets`)
+- `GEMINI_API_KEY` *(Paid Tier required for `lyria-4` & `gemini-nano-banana-3`)*
+- `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` *(must include `https://www.googleapis.com/auth/youtube` scope)*
+- `IG_USER_ID` *(Instagram Business Account ID `1784...`)*
+- `IG_ACCESS_TOKEN` *(Meta System User token with `Never` expiration + `pages_manage_posts`)*
+- `FB_PAGE_ID` *(Facebook Page ID)*
+- `SMTP_USER`, `SMTP_PASS`, `REVIEW_EMAIL_TO` *(Gmail App Password for review & 4 PM digest emails)*
+
+### Required Settings
+1. **Workflow permissions:** `Settings → Actions → General → Read and write permissions`.
+2. **Approval environment:** `Settings → Environments → New environment → release-approval` → add yourself as **Required reviewer**.
+3. **Daily 4:00 PM IST digest (`cron-job.org`):** `POST https://api.github.com/repos/Amiity/youtube-music-agent/actions/workflows/daily_digest.yml/dispatches` with `{"ref":"main"}` at `16:00 Asia/Kolkata`.
+
+---
+
+## Failure Safety & Recovery
+
+- **Before YouTube upload fails:** MP3 remains untouched in `inbox/` — fix and re-run `Prepare Inbox Songs`.
+- **In a multi-song batch:** `fail-fast: false` ensures if `song2` fails, `song1` and `song3` still complete with their own artifacts and release pipelines.
+- **One platform fails (e.g., Short OK, IG/FB failed):** `queue/pending.json` tracks `youtube_published`, `ig_published`, `fb_published`, `short_published` independently — run **`Publish Track Manually (Immediate)`** for only the failed platform (**zero duplicates**).
+- **Delete/skip a single track:** use **`Cleanup Staged / Stuck Track`** with `artifact_name` (exact artifact) or `track_id` + `remove_from_history: true` (removes from both `history.json` & `pending.json` without affecting other songs).
 
 ---
 
 ## Quick Links
-- **[TESTING.md](TESTING.md)** — Local testing (free concept check, 20s music/pronunciation tests, 8–10s Reel snap, dry-runs, Meta token check) + step-by-step checklist to clone this repo for a new channel (e.g., **Café Jazz / Ambient**).
-- **[inbox/README.md](inbox/README.md)** — Mobile MP3 upload instructions.
-
----
-
-## 1. Prerequisites
-
-- **Python 3.12+** (local dev on 3.14; GitHub Actions uses 3.12)
-- **ffmpeg** (`ffprobe` included) + **Pillow** & **numpy** (in `requirements.txt`)
-  - macOS: `brew install ffmpeg`
-  - Ubuntu/Debian: `sudo apt-get install -y ffmpeg fonts-liberation` *(installed automatically in GitHub Actions)*
-- **Google AI Studio / Gemini API key** (`GEMINI_API_KEY`) with **Paid Tier billing** (required for `lyria-4` ~\$0.10/song and `gemini-nano-banana-3` 2K cover ~\$0.05/song).
-- **Google Cloud OAuth Desktop credentials** (`client_secret.json`) with **YouTube Data API v3** enabled.
-- **Meta Business System User Token** (recommended so it never expires on logout) with:
-  - `pages_show_list`
-  - `pages_read_engagement`
-  - `pages_manage_posts` *(required for Facebook Page Reels)*
-  - `instagram_basic`
-  - `instagram_content_publish`
-
----
-
-## 2. Local Setup
-
-```bash
-cd amyai-agent
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python scripts/yt_auth.py
-```
-
-Create a local `.env` file (git-ignored):
-
-```env
-GEMINI_API_KEY=your_gemini_api_key
-YT_CLIENT_ID=your_client_id
-YT_CLIENT_SECRET=your_client_secret
-YT_REFRESH_TOKEN=your_refresh_token
-
-# Instagram Reels publishing (optional locally)
-IG_USER_ID=your_ig_business_account_id
-IG_ACCESS_TOKEN=your_system_user_token
-
-# Facebook Page Reels publishing (reuses IG_ACCESS_TOKEN if FB_ACCESS_TOKEN is unset)
-FB_PAGE_ID=your_facebook_page_id
-```
-
----
-
-## 3. Running & Testing Locally
-
-```bash
-# 1. Offline plan preview (free — skips YouTube, Lyria, ffmpeg)
-.venv/bin/python scripts/agent.py --skip-audio
-
-# 2. Full local dry run (no upload)
-.venv/bin/python scripts/agent.py --dry-run
-
-# 3. Generate YouTube (1280x720) & Instagram (1080x1920) thumbnails only
-.venv/bin/python scripts/make_thumbnail.py --track-id <track_id>
-
-# 4. Generate a quick 5s Reel sample (omit --clip-sec for full 38s)
-.venv/bin/python scripts/make_reel.py --track-id <track_id> --clip-sec 5
-
-# 5. Dry-run Instagram & Facebook publishers (posts nothing live)
-.venv/bin/python scripts/ig_publish.py --track-id <track_id> --dry-run
-.venv/bin/python scripts/fb_publish.py --track-id <track_id> --dry-run
-
-# 6. Upload an existing build WITHOUT re-billing Gemini/Lyria
-.venv/bin/python scripts/agent.py --track-id <track_id>
-```
-
----
-
-## 4. Customizing Without Touching Code
-
-| What you want to change | File to edit |
-| --- | --- |
-| Channel name, models (`text_model`, `lyria_model`, `image_model`), `bpm_range`, `genre_pool`, `privacy_status`, `visualizer_style` (`aura`, `radial_bars`, `silk_rings`, `abstract_aura`), `visualizer_palette` (`neon`, `gold`), 23 `cover_scenes`, `fetch_comments`, hashtags | `config/channel.json` |
-| Lyric tone, phonetic/Devanagari mode, songwriting rules | `prompts/lyrics_system.txt` |
-| Lyria sonic direction template | `prompts/music_prompt.txt` |
-| Cover image wide-angle prompt template | `prompts/cover_prompt.txt` |
-| YouTube description layout, credits, CTA | `prompts/description_template.txt` |
-| Rotating poetic keyword bank | `data/keywords.json` |
-| Daily schedule (`30 12 * * *` = 18:00 IST) | `.github/workflows/publish_track.yml` |
-
----
-
-## 5. GitHub Actions Setup
-
-### Repository Secrets (`Settings → Secrets and variables → Actions → Secrets`)
-- `GEMINI_API_KEY`
-- `YT_CLIENT_ID`
-- `YT_CLIENT_SECRET`
-- `YT_REFRESH_TOKEN`
-- `IG_USER_ID` *(Instagram Business Account ID)*
-- `IG_ACCESS_TOKEN` *(Meta System User token — never expires)*
-- `FB_PAGE_ID` *(Facebook Page ID)*
-- `FB_ACCESS_TOKEN` *(optional — falls back to `IG_ACCESS_TOKEN`)*
-
-### Workflow Permissions
-Ensure `Settings → Actions → General → Workflow permissions` is set to **Read and write permissions** so the bot can commit `queue/history.json`, `queue/next_track.json`, `queue/archive/`, and cleared `inbox/` files (`[skip ci]`).
-
-### Triggers
-- **Daily cron:** `12:30 UTC` (**18:00 IST**)
-- **Inbox push:** pushing an audio file to `inbox/` (see `inbox/README.md`)
-- **Manual run:** **Actions → Publish Daily Amyai Track → Run workflow** (`track_id`, `dry_run`)
-- **IG smoke test:** **Actions → test_ig → Run workflow**
-
----
-
-## 6. How the Pipeline & Failure Handling Work
-
-1. **`agent.py` (YouTube):** Plans track (`gemini-3.5-flash-lite`), generates audio (`lyria-4`) or converts `inbox/` audio, generates 2K cover (`gemini-nano-banana-3`), renders `1920×1080` video with `aura/neon` visualizer, creates titled `1280×720` thumbnail (`PRESENTS BY AMYAI`), uploads to YouTube (`unlisted`, `containsSyntheticMedia: true`), appends to `queue/history.json`, clears `inbox/`, and archives/resets `queue/next_track.json`.
-2. **`make_reel.py` (9:16 Reel):** Auto-picks the best **38s** slow → high buildup/drop, renders an uncropped `1080×1920` Reel MP4 with the matching `aura/neon` visualizer, `PRESENTS BY AMYAI` / title above, `OUT NOW • FULL SONG ON YOUTUBE` below, matching `*_ig_cover.jpg`, and a clean caption (4 hashtags).
-3. **Artifacts:** Saves `*_reel.mp4`, `*_reel_caption.txt`, `*_ig_cover.jpg`, and `*_thumbnail.jpg` for **14 days**.
-4. **`ig_publish.py` (`continue-on-error: true`):** Hosts the Reel + cover on a temporary public GitHub Release (auto-deleted in `finally:`), publishes with `is_ai_generated=true`, and posts the first comment: *"Skip or repeat? Be honest 👇 | Full song waiting in bio 🎧"*.
-5. **`fb_publish.py` (`continue-on-error: true`):** Uploads MP4 bytes directly to the Facebook Page via `/{page_id}/video_reels`, reads `video_id` from `queue/history.json`, and posts the first comment: *"Full song out now on YouTube 🎧👉 https://youtu.be/{video_id}"*.
-6. **Commit state:** Runs whenever **YouTube succeeded** — even if Instagram or Facebook failed — so processed songs are never re-uploaded to YouTube.
-7. **Failure alert:** If Instagram or Facebook failed, the final step marks the run **red** with a clear warning telling you which platform to check.
-
----
-
-## 7. Troubleshooting
-
-- **`code: 190, error_subcode: 467` (User logged out):** Replace `IG_ACCESS_TOKEN` with a **System User** token (`Never` expiration) from `business.facebook.com/settings`.
-- **`code: 100, error_subcode: 33` on Instagram:** `IG_USER_ID` must be the Instagram **Business Account ID** (`1784...`), not the Facebook Page ID.
-- **`uploadLimitExceeded` on YouTube:** Wait for YouTube's rolling 24-hour upload limit to reset; `inbox/` audio is preserved safely until YouTube succeeds.
-- **`429 Too Many Requests` on `lyria-4`:** Confirm Paid Tier billing is enabled on your `GEMINI_API_KEY` project.
-- **Resetting queue history:** Back up `queue/history.json` locally first, then set `queue/history.json` to `[]` and `queue/next_track.json` to `{}`.
+- **[TESTING.md](TESTING.md)** — Local testing (`--audio-only`, 8–10s Reels, thumbnails, dry-runs, Meta token check) & new-channel setup checklist.
+- **[inbox/README.md](inbox/README.md)** — Uploading 1 or multiple MP3s via mobile/web.

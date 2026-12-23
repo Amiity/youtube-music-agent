@@ -1,10 +1,15 @@
-"""Manage persistent release approval state in queue/approval.json.
+"""Manage persistent per-song release approval state.
 
-Separates 'Approve anytime' from 'Publish at scheduled target time':
-- init           Called by publish_track.yml after YouTube unlisted upload succeeds.
-- approve        Called by approve_release.yml (records approval; does NOT publish).
-- check          Prints GITHUB_OUTPUT flags (should_publish_yt, should_publish_reels).
-- mark-published Marks youtube_published / reels_published true after publish completes.
+Supports BOTH:
+- Multi-song queue in queue/pending.json (keyed by track_id)
+- Backwards-compatible latest-track mirror in queue/approval.json
+
+Commands:
+- init            Add/update the latest staged track from queue/history.json
+- approve         Record approval for a specific track_id (or latest)
+- check           Print GITHUB_OUTPUT flags for a specific track_id (or artifact name)
+- mark-published  Mark youtube / ig / fb / short / reels published for a specific track_id
+- list            Print all tracks currently in queue/pending.json
 """
 
 from __future__ import annotations
@@ -19,7 +24,20 @@ from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 APPROVAL_PATH = ROOT_DIR / "queue" / "approval.json"
+PENDING_PATH = ROOT_DIR / "queue" / "pending.json"
 HISTORY_PATH = ROOT_DIR / "queue" / "history.json"
+
+MODE_ALIASES = {
+    "all": "all",
+    "youtube": "youtube",
+    "reels": "reels",
+    "ig": "ig",
+    "instagram": "ig",
+    "fb": "fb",
+    "facebook": "fb",
+    "short": "short",
+    "shorts": "short",
+}
 
 
 def _load_json(path: Path, default: Any) -> Any:
@@ -31,9 +49,17 @@ def _load_json(path: Path, default: Any) -> Any:
         return default
 
 
-def _save_state(state: dict[str, Any]) -> None:
-    APPROVAL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    APPROVAL_PATH.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+def _save_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _normalize_track_id(raw: str) -> str:
+    """Accept either raw track_id or artifact name (e.g. 'amyai-20261223-song1')."""
+    val = raw.strip()
+    if val.startswith("amyai-"):
+        val = val[len("amyai-"):]
+    return val
 
 
 def _write_output(key: str, value: str) -> None:
@@ -44,11 +70,54 @@ def _write_output(key: str, value: str) -> None:
     print(f"{key}={value}")
 
 
-def cmd_init() -> None:
+def _resolve_entry(track_id_raw: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    pending = _load_json(PENDING_PATH, {})
+    if not isinstance(pending, dict):
+        pending = {}
+
+    requested = _normalize_track_id(track_id_raw)
+    if requested:
+        if requested in pending:
+            return requested, dict(pending[requested]), pending
+        # Match by artifact_name or prefix/substring just in case user pasted partial name.
+        for tid, entry in pending.items():
+            if entry.get("artifact_name") == track_id_raw.strip() or entry.get("artifact_name") == f"amyai-{requested}":
+                return tid, dict(entry), pending
+        raise RuntimeError(
+            f"Track '{track_id_raw}' not found in queue/pending.json. "
+            f"Available tracks: {', '.join(pending.keys()) or '(none)'}"
+        )
+
+    # Fallback: latest entry in queue/approval.json, else latest in queue/pending.json.
+    legacy = _load_json(APPROVAL_PATH, {})
+    if isinstance(legacy, dict) and legacy.get("track_id"):
+        tid = str(legacy["track_id"])
+        return tid, dict(pending.get(tid) or legacy), pending
+
+    if pending:
+        latest_tid = list(pending.keys())[-1]
+        return latest_tid, dict(pending[latest_tid]), pending
+
+    return "", {}, pending
+
+
+def cmd_init(track_id_raw: str = "") -> None:
     history = _load_json(HISTORY_PATH, [])
-    latest = history[-1] if history else {}
+    if not history:
+        raise RuntimeError("queue/history.json is empty; cannot initialize approval state.")
+
+    target_tid = _normalize_track_id(track_id_raw)
+    latest = history[-1]
+    if target_tid:
+        for entry in reversed(history):
+            if str(entry.get("id") or "").strip() == target_tid:
+                latest = entry
+                break
+
+    tid = str(latest.get("id") or "")
+    art_name = os.getenv("ARTIFACT_NAME", "").strip() or (f"amyai-{tid}" if tid else "amyai-pending-reel")
     state = {
-        "track_id": str(latest.get("id") or ""),
+        "track_id": tid,
         "video_id": str(latest.get("video_id") or ""),
         "title": str(latest.get("title") or ""),
         "youtube_approved": False,
@@ -59,17 +128,23 @@ def cmd_init() -> None:
         "fb_published": False,
         "short_published": False,
         "stage_run_id": os.getenv("GITHUB_RUN_ID", "").strip(),
-        "artifact_name": os.getenv("ARTIFACT_NAME", "amyai-pending-reel").strip(),
+        "artifact_name": art_name,
         "staged_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
-    _save_state(state)
-    print(f"Initialized approval state for track '{state['track_id']}' (video_id={state['video_id']}).")
+
+    pending = _load_json(PENDING_PATH, {})
+    if not isinstance(pending, dict):
+        pending = {}
+    pending[tid] = state
+    _save_json(PENDING_PATH, pending)
+    _save_json(APPROVAL_PATH, state)
+    print(f"Initialized pending track '{tid}' (video_id={state['video_id']}, artifact={art_name}).")
 
 
-def cmd_approve(target: str) -> None:
-    state = _load_json(APPROVAL_PATH, {})
-    if not state.get("track_id") and not state.get("video_id"):
-        raise RuntimeError("No staged track found in queue/approval.json to approve.")
+def cmd_approve(target: str, track_id_raw: str = "") -> None:
+    tid, state, pending = _resolve_entry(track_id_raw)
+    if not tid:
+        raise RuntimeError("No staged track found in queue/pending.json or queue/approval.json to approve.")
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if target in {"youtube", "both"}:
         state["youtube_approved"] = True
@@ -77,17 +152,21 @@ def cmd_approve(target: str) -> None:
     if target in {"reels", "both"}:
         state["reels_approved"] = True
         state["reels_approved_at"] = now
-    _save_state(state)
-    print(f"Recorded approval for target='{target}' on track '{state.get('track_id')}'.")
+    pending[tid] = state
+    _save_json(PENDING_PATH, pending)
+    _save_json(APPROVAL_PATH, state)
+    print(f"Recorded approval for target='{target}' on track '{tid}'.")
 
 
-def cmd_check(mode: str) -> None:
-    state = _load_json(APPROVAL_PATH, {})
-    yt_ok = bool(state.get("youtube_approved")) and not bool(state.get("youtube_published"))
-    reels_approved = bool(state.get("reels_approved")) and not bool(state.get("reels_published"))
-    ig_ok = reels_approved and not bool(state.get("ig_published"))
-    fb_ok = reels_approved and not bool(state.get("fb_published"))
-    short_ok = reels_approved and not bool(state.get("short_published"))
+def cmd_check(mode_raw: str, track_id_raw: str = "", force: bool = False) -> None:
+    mode = MODE_ALIASES.get(mode_raw.strip().lower(), "all")
+    tid, state, _ = _resolve_entry(track_id_raw)
+
+    yt_ok = (force or bool(state.get("youtube_approved"))) and not bool(state.get("youtube_published"))
+    reels_ok_gate = force or (bool(state.get("reels_approved")) and not bool(state.get("reels_published")))
+    ig_ok = reels_ok_gate and not bool(state.get("ig_published"))
+    fb_ok = reels_ok_gate and not bool(state.get("fb_published"))
+    short_ok = reels_ok_gate and not bool(state.get("short_published"))
 
     should_yt = mode in {"youtube", "all"} and yt_ok
     should_ig = mode in {"reels", "all", "ig"} and ig_ok
@@ -100,15 +179,18 @@ def cmd_check(mode: str) -> None:
     _write_output("should_publish_fb", "true" if should_fb else "false")
     _write_output("should_publish_short", "true" if should_short else "false")
     _write_output("should_publish_reels", "true" if should_reels else "false")
-    _write_output("track_id", str(state.get("track_id") or ""))
+    _write_output("track_id", tid)
     _write_output("video_id", str(state.get("video_id") or ""))
     _write_output("stage_run_id", str(state.get("stage_run_id") or ""))
-    _write_output("artifact_name", str(state.get("artifact_name") or "amyai-pending-reel"))
+    _write_output("artifact_name", str(state.get("artifact_name") or (f"amyai-{tid}" if tid else "amyai-pending-reel")))
     _write_output("title", str(state.get("title") or ""))
 
 
-def cmd_mark_published(target: str) -> None:
-    state = _load_json(APPROVAL_PATH, {})
+def cmd_mark_published(target_raw: str, track_id_raw: str = "") -> None:
+    target = MODE_ALIASES.get(target_raw.strip().lower(), target_raw.strip().lower())
+    tid, state, pending = _resolve_entry(track_id_raw)
+    if not tid:
+        return
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if target in {"youtube", "both"}:
         state["youtube_published"] = True
@@ -131,33 +213,68 @@ def cmd_mark_published(target: str) -> None:
     elif state.get("ig_published") and state.get("fb_published") and state.get("short_published"):
         state["reels_published"] = True
         state["reels_published_at"] = now
-    _save_state(state)
-    print(f"Marked '{target}' published for track '{state.get('track_id')}'.")
+
+    pending[tid] = state
+    _save_json(PENDING_PATH, pending)
+    legacy = _load_json(APPROVAL_PATH, {})
+    if isinstance(legacy, dict) and str(legacy.get("track_id") or "") == tid:
+        _save_json(APPROVAL_PATH, state)
+    print(f"Marked '{target}' published for track '{tid}'.")
+
+
+def cmd_list() -> None:
+    pending = _load_json(PENDING_PATH, {})
+    if not isinstance(pending, dict) or not pending:
+        print("No pending tracks in queue/pending.json.")
+        return
+    for tid, e in pending.items():
+        print(
+            f"- {tid} | artifact={e.get('artifact_name')} | yt_pub={e.get('youtube_published')} "
+            f"| ig={e.get('ig_published')} | fb={e.get('fb_published')} | short={e.get('short_published')}"
+        )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Manage Amyai release approval state.")
+    parser = argparse.ArgumentParser(description="Manage Amyai per-song release approval state.")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init")
+
+    p_init = sub.add_parser("init")
+    p_init.add_argument("--track-id", default="")
 
     p_app = sub.add_parser("approve")
     p_app.add_argument("--target", choices=["youtube", "reels", "both"], default="both")
+    p_app.add_argument("--track-id", default="")
 
     p_chk = sub.add_parser("check")
-    p_chk.add_argument("--mode", choices=["youtube", "reels", "all", "ig", "fb", "short"], required=True)
+    p_chk.add_argument(
+        "--mode",
+        choices=sorted(MODE_ALIASES.keys()),
+        required=True,
+    )
+    p_chk.add_argument("--track-id", default="")
+    p_chk.add_argument("--force", action="store_true", help="Ignore approval flag (for manual immediate publish).")
 
     p_mark = sub.add_parser("mark-published")
-    p_mark.add_argument("--target", choices=["youtube", "ig", "fb", "short", "reels", "both"], required=True)
+    p_mark.add_argument(
+        "--target",
+        choices=["youtube", "ig", "instagram", "fb", "facebook", "short", "shorts", "reels", "both"],
+        required=True,
+    )
+    p_mark.add_argument("--track-id", default="")
+
+    sub.add_parser("list")
 
     args = parser.parse_args()
     if args.cmd == "init":
-        cmd_init()
+        cmd_init(args.track_id)
     elif args.cmd == "approve":
-        cmd_approve(args.target)
+        cmd_approve(args.target, args.track_id)
     elif args.cmd == "check":
-        cmd_check(args.mode)
+        cmd_check(args.mode, args.track_id, force=args.force)
     elif args.cmd == "mark-published":
-        cmd_mark_published(args.target)
+        cmd_mark_published(args.target, args.track_id)
+    elif args.cmd == "list":
+        cmd_list()
     return 0
 
 

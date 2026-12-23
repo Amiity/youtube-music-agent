@@ -1,4 +1,4 @@
-name: Amyai Daily Release Pipeline
+name: "Prepare Inbox Songs (Per-Song Matrix)"
 
 on:
   push:
@@ -6,463 +6,196 @@ on:
       - "inbox/**"
       - "!inbox/README.md"
       - "!inbox/.gitkeep"
-  schedule:
-    # 08:30 UTC == 14:00 IST (daily: prepare early, wait for approval, publish on time)
-    - cron: "30 8 * * *"
   workflow_dispatch:
     inputs:
       track_id:
-        description: "Optional track ID to resume (reuses build/<id>.wav if cached)"
+        description: "Optional specific track ID to resume (blank = process all audio in inbox/)"
         required: false
         default: ""
         type: string
-      dry_run:
-        description: "Generate plan, audio, video, and Reel without uploading or pausing for approval"
+      generate_with_ai:
+        description: "Generate a brand-new song using Gemini + Lyria (even if inbox/ is empty)"
         required: false
         default: false
         type: boolean
-      publish_immediately:
-        description: "After approval, skip the 5:58 / 7:57 / 8:27 PM IST wait and publish immediately"
+      dry_run:
+        description: "Render locally without uploading or creating release queues"
         required: false
         default: false
         type: boolean
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
-  group: Amyai-publish
+  group: Amyai-inbox-prepare
   cancel-in-progress: false
 
 jobs:
-  # ──────────────────────────────────────────────────────────────────────────────
-  # 1. STAGE: Generate song / convert inbox MP3, render aura video + Reel, upload
-  #    unlisted YouTube, save artifact, and email review link.
-  # ──────────────────────────────────────────────────────────────────────────────
-  stage:
-    name: "1. Stage & Review Email"
+  # 1. Discover every audio file in inbox/ (or AI/resume mode) and emit a matrix list.
+  scan:
+    name: "Scan Inbox Queue"
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     outputs:
-      run: ${{ steps.check_inbox.outputs.run }}
-      track_id: ${{ steps.meta.outputs.track_id }}
-      video_id: ${{ steps.meta.outputs.video_id }}
-      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      items: ${{ steps.discover.outputs.items }}
+      count: ${{ steps.discover.outputs.count }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Check if push event contains an inbox audio file
-        id: check_inbox
+      - name: Discover songs to prepare
+        id: discover
+        env:
+          EXPLICIT_TID: ${{ inputs.track_id }}
+          GEN_AI: ${{ inputs.generate_with_ai }}
         run: |
-          if [ "${{ github.event_name }}" != "push" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          FOUND=$(find inbox -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.flac" -o -iname "*.ogg" -o -iname "*.aac" \) 2>/dev/null | head -n 1 || true)
-          if [ -n "$FOUND" ]; then
-            echo "Found inbox audio: $FOUND"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No audio file in inbox/ on this push; skipping run."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
+          python3 - <<'EOF'
+          import json, os, pathlib
+
+          exts = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
+          explicit_tid = os.environ.get("EXPLICIT_TID", "").strip()
+          gen_ai = os.environ.get("GEN_AI", "").strip().lower() == "true"
+
+          if explicit_tid:
+              items = [f"__RESUME__:{explicit_tid}"]
+          elif gen_ai:
+              items = ["__AI__"]
+          else:
+              inbox = pathlib.Path("inbox")
+              items = sorted(
+                  str(p) for p in inbox.iterdir()
+                  if p.is_file() and p.suffix.lower() in exts
+              ) if inbox.exists() else []
+
+          print("Discovered matrix items:", items)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"items={json.dumps(items)}\n")
+              fh.write(f"count={len(items)}\n")
+          EOF
+
+  # 2. Run ONE completely isolated job per song (own artifact amyai-<track_id>, own Release run).
+  #    max-parallel: 1 prevents git push conflicts on history.json/pending.json.
+  #    fail-fast: false ensures if song2 fails, song1 & song3 still finish cleanly.
+  prepare:
+    name: "Prepare: ${{ matrix.item }}"
+    needs: scan
+    if: needs.scan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(needs.scan.outputs.items) }}
+
+    steps:
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
-        if: steps.check_inbox.outputs.run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
       - name: Install ffmpeg and fonts
-        if: steps.check_inbox.outputs.run == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
           ffmpeg -version | head -n 1
 
       - name: Install Python dependencies
-        if: steps.check_inbox.outputs.run == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Amyai agent (YouTube unlisted)
+      - name: Run agent (YouTube unlisted)
         id: run_agent
-        if: steps.check_inbox.outputs.run == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          LYRIA_MODEL: ${{ vars.LYRIA_MODEL }}
-          TRACK_ID: ${{ inputs.track_id }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ITEM: ${{ matrix.item }}
         run: |
           ARGS=()
-          if [ -n "$TRACK_ID" ]; then
-            ARGS+=("--track-id" "$TRACK_ID")
+          if [[ "$ITEM" == __RESUME__:* ]]; then
+            ARGS+=("--track-id" "${ITEM#__RESUME__:}")
           fi
           if [ "$DRY_RUN" = "true" ]; then
             ARGS+=("--dry-run")
           fi
           python scripts/agent.py "${ARGS[@]}"
 
-      - name: Generate 9:16 Reel / Short clip
-        if: success() && steps.check_inbox.outputs.run == 'true'
-        env:
-          TRACK_ID: ${{ inputs.track_id }}
-        run: |
-          if [ -n "$TRACK_ID" ]; then
-            python scripts/make_reel.py --track-id "$TRACK_ID"
-          else
-            python scripts/make_reel.py
-          fi
-
-      - name: Initialize approval state
-        id: meta
-        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
-        env:
-          GITHUB_RUN_ID: ${{ github.run_id }}
-        run: |
-          python scripts/approval_state.py init
-          python - <<'EOF'
+          TID=$(python3 - <<'EOF'
           import json, os, pathlib
-          p = pathlib.Path("queue/approval.json")
-          s = json.loads(p.read_text(encoding="utf-8"))
-          tid = s.get("track_id", "")
-          art = f"amyai-{tid}" if tid else "amyai-pending-reel"
-          s["artifact_name"] = art
-          p.write_text(json.dumps(s, indent=2) + "\n", encoding="utf-8")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"track_id={tid}\n")
-              fh.write(f"video_id={s.get('video_id', '')}\n")
-              fh.write(f"artifact_name={art}\n")
+          item = os.environ.get("ITEM", "").strip()
+          if item.startswith("__RESUME__:"):
+              print(item.split(":", 1)[1])
+          else:
+              h = json.loads(pathlib.Path("queue/history.json").read_text(encoding="utf-8"))
+              print(h[-1]["id"] if h else "")
           EOF
+          )
+          ART="amyai-${TID}"
+          echo "track_id=$TID" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ART" >> "$GITHUB_OUTPUT"
+          echo "Prepared track_id='$TID' | artifact_name='$ART'"
 
-      - name: Upload staged Reel / Short artifact
-        if: success() && steps.check_inbox.outputs.run == 'true'
+      - name: Render 9:16 Reel, IG cover & caption
+        env:
+          TID: ${{ steps.run_agent.outputs.track_id }}
+        run: python scripts/make_reel.py --track-id "$TID"
+
+      - name: Upload isolated song artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.artifact_name || 'amyai-pending-reel' }}
+          name: ${{ steps.run_agent.outputs.artifact_name }}
           path: |
-            build/*_reel.mp4
-            build/*_reel_caption.txt
-            build/*_ig_cover.jpg
-            build/*_thumbnail.jpg
+            build/${{ steps.run_agent.outputs.track_id }}_reel.mp4
+            build/${{ steps.run_agent.outputs.track_id }}_reel_caption.txt
+            build/${{ steps.run_agent.outputs.track_id }}_ig_cover.jpg
+            build/${{ steps.run_agent.outputs.track_id }}_thumbnail.jpg
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
 
-      - name: Commit updated queue state
-        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
-        run: |
-          git config user.name "amyai-agent[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A queue/history.json queue/next_track.json queue/approval.json inbox
-          if [ -d queue/archive ]; then
-            git add -A queue/archive
-          fi
-          if git diff --cached --quiet; then
-            echo "No changes to queue or inbox state."
-            exit 0
-          fi
-          git commit -m "chore: stage track, update queue and clear inbox [skip ci]"
-          git pull --rebase --autostash origin main
-          git push
-
-      - name: Stage Reel & thumbnails to GCS (optional mobile preview)
-        if: success() && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
+      - name: Record pending state, commit & send review email
+        if: inputs.dry_run != true
         env:
-          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
-          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-          TRACK_ID: ${{ inputs.track_id }}
-        run: |
-          if [ -n "$TRACK_ID" ]; then
-            python scripts/gcs_stage.py --mode upload --track-id "$TRACK_ID"
-          else
-            python scripts/gcs_stage.py --mode upload
-          fi
-
-      - name: Send review notification email
-        if: steps.run_agent.outcome == 'success' && steps.check_inbox.outputs.run == 'true' && inputs.dry_run != true
-        env:
+          TID: ${{ steps.run_agent.outputs.track_id }}
+          ART: ${{ steps.run_agent.outputs.artifact_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           REVIEW_EMAIL_TO: ${{ secrets.REVIEW_EMAIL_TO }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
         run: |
-          python scripts/notify_email.py \
-            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-
-      - name: Preserve generated audio on failure
-        if: failure() && steps.check_inbox.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: amyai-build-${{ github.run_id }}
-          path: |
-            build/*.wav
-            build/*.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # ──────────────────────────────────────────────────────────────────────────────
-  # 2. APPROVE: Automatically pauses and emails you GitHub's Approve button.
-  #    Uses ZERO runner minutes while waiting for your click.
-  # ──────────────────────────────────────────────────────────────────────────────
-  approve:
-    name: "2. Awaiting Release Approval"
-    needs: stage
-    if: needs.stage.outputs.run == 'true' && inputs.dry_run != true
-    runs-on: ubuntu-latest
-    environment: release-approval
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Record approval in queue/approval.json
-        run: |
-          python3 scripts/approval_state.py approve --target both
+          ARTIFACT_NAME="$ART" python scripts/approval_state.py init --track-id "$TID"
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add queue/approval.json
-          if git diff --cached --quiet; then
-            exit 0
+          git add -A queue/history.json queue/pending.json queue/approval.json inbox
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: stage $TID and clear from inbox [skip ci]"
+            git pull --rebase --autostash origin main
+            git push
           fi
-          git commit -m "chore: approve both release [skip ci]"
-          git pull --rebase --autostash origin main
-          git push
+          python scripts/notify_email.py --run-url "${SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}" || true
 
-  # ──────────────────────────────────────────────────────────────────────────────
-  # 3. PUBLISH YOUTUBE: Waits until 5:58 PM IST (12:28 UTC) and flips video to
-  #    PUBLIC (~6:00 PM IST). Runs immediately if already past 5:58 PM IST.
-  # ──────────────────────────────────────────────────────────────────────────────
-  publish_youtube:
-    name: "3. Publish YouTube (5:58 PM IST)"
-    needs: [stage, approve]
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-
-    steps:
-      - name: Wait until 5:58 PM IST (12:28 UTC)
-        if: inputs.publish_immediately != true
-        run: |
-          python3 -c '
-          import datetime, time
-          now = datetime.datetime.now(datetime.timezone.utc)
-          target = now.replace(hour=12, minute=28, second=0, microsecond=0)
-          wait_sec = int((target - now).total_seconds())
-          if wait_sec > 0:
-              print(f"Approved early! Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} (17:58 IST)...")
-              time.sleep(wait_sec)
-          else:
-              print(f"Already past 17:58 IST ({now.isoformat()}); publishing YouTube immediately.")
-          '
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Make approved YouTube video public
+      - name: Spawn independent Release pipeline for this song
+        if: inputs.dry_run != true
         env:
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TID: ${{ steps.run_agent.outputs.track_id }}
         run: |
-          if [ -n "${{ needs.stage.outputs.video_id }}" ]; then
-            python scripts/yt_make_public.py --video-id "${{ needs.stage.outputs.video_id }}"
-          else
-            python scripts/yt_make_public.py
-          fi
-
-      - name: Mark YouTube published
-        run: |
-          python3 scripts/approval_state.py mark-published --target youtube
-          git config user.name "amyai-agent[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add queue/approval.json
-          if git diff --cached --quiet; then
-            exit 0
-          fi
-          git commit -m "chore: mark youtube published [skip ci]"
-          git pull --rebase --autostash origin main
-          git push
-
-  # ──────────────────────────────────────────────────────────────────────────────
-  # 4. PUBLISH REELS & SHORTS: Waits until 7:57 PM IST (Mon–Fri) or 8:27 PM IST
-  #    (Sat–Sun), downloads artifact FROM THIS SAME RUN, and posts to IG, FB &
-  #    YouTube Shorts!
-  # ──────────────────────────────────────────────────────────────────────────────
-  publish_reels:
-    name: "4. Publish IG, FB & Short (8:00 / 8:30 PM IST)"
-    needs: [stage, approve, publish_youtube]
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-
-    steps:
-      - name: Wait until 7:57 PM IST (Mon–Fri) or 8:27 PM IST (Sat–Sun)
-        if: inputs.publish_immediately != true
-        run: |
-          python3 -c '
-          import datetime, time
-          now = datetime.datetime.now(datetime.timezone.utc)
-          # Convert to IST to check weekday vs weekend accurately (Mon=0..Sun=6).
-          ist = now + datetime.timedelta(hours=5, minutes=30)
-          is_weekend = ist.weekday() >= 5
-          target_hour, target_min = (14, 57) if is_weekend else (14, 27)
-          target = now.replace(hour=target_hour, minute=target_min, second=0, microsecond=0)
-          wait_sec = int((target - now).total_seconds())
-          label = "20:27 IST (weekend)" if is_weekend else "19:57 IST (weekday)"
-          if wait_sec > 0:
-              print(f"Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} ({label})...")
-              time.sleep(wait_sec)
-          else:
-              print(f"Already past {label} ({now.isoformat()}); publishing Reels immediately.")
-          '
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Check per-platform published flags
-        id: flags
-        run: python3 scripts/approval_state.py check --mode reels
-
-      - name: Download staged Reel artifact from this run
-        if: steps.flags.outputs.should_publish_reels == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.stage.outputs.artifact_name || 'amyai-pending-reel' }}
-          path: build
-
-      - name: Verify target track matches artifact
-        if: steps.flags.outputs.should_publish_reels == 'true'
-        run: |
-          TID="${{ needs.stage.outputs.track_id }}"
-          VID="${{ needs.stage.outputs.video_id }}"
-          ART="${{ needs.stage.outputs.artifact_name || 'amyai-pending-reel' }}"
-          echo "=========================================="
-          echo "Target Track ID : $TID"
-          echo "Target Video ID : $VID"
-          echo "Target Artifact : $ART (same run)"
-          echo "Files in build/ :"
-          ls -lh build/
-          echo "=========================================="
-          if [ -n "$TID" ] && [ ! -f "build/${TID}_reel.mp4" ]; then
-            echo "::error::Expected Reel build/${TID}_reel.mp4 not found! Refusing to upload a wrong track."
-            exit 1
-          fi
-
-      - name: Publish Reel to Instagram
-        id: ig_publish
-        continue-on-error: true
-        if: steps.flags.outputs.should_publish_ig == 'true'
-        env:
-          IG_USER_ID: ${{ secrets.IG_USER_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          TID: ${{ needs.stage.outputs.track_id }}
-        run: |
-          if [ -n "$TID" ]; then
-            python scripts/ig_publish.py --track-id "$TID"
-          else
-            python scripts/ig_publish.py
-          fi
-
-      - name: Publish Reel to Facebook Page
-        id: fb_publish
-        continue-on-error: true
-        if: steps.flags.outputs.should_publish_fb == 'true'
-        env:
-          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
-          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          TID: ${{ needs.stage.outputs.track_id }}
-        run: |
-          if [ -n "$TID" ]; then
-            python scripts/fb_publish.py --track-id "$TID"
-          else
-            python scripts/fb_publish.py
-          fi
-
-      - name: Publish Reel as YouTube Short
-        id: yt_short_publish
-        continue-on-error: true
-        if: steps.flags.outputs.should_publish_short == 'true'
-        env:
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          TID: ${{ needs.stage.outputs.track_id }}
-        run: |
-          if [ -n "$TID" ]; then
-            python scripts/yt_publish_short.py --track-id "$TID"
-          else
-            python scripts/yt_publish_short.py
-          fi
-
-      - name: Record per-platform published flags
-        if: steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
-        run: |
-          if [ "${{ steps.ig_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target ig
-          fi
-          if [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target fb
-          fi
-          if [ "${{ steps.yt_short_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target short
-          fi
-          git config user.name "amyai-agent[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add queue/approval.json
-          if git diff --cached --quiet; then
-            exit 0
-          fi
-          git commit -m "chore: update per-platform published flags [skip ci]"
-          git pull --rebase --autostash origin main
-          git push
-
-      - name: Report social publish failure
-        if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure' || steps.yt_short_publish.outcome == 'failure'
-        run: |
-          if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then
-            echo "::warning::Instagram Reel publish failed. Check IG_ACCESS_TOKEN."
-          fi
-          if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then
-            echo "::warning::Facebook Page Reel publish failed. Check FB_PAGE_ID and pages_manage_posts."
-          fi
-          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then
-            echo "::warning::YouTube Short upload failed. Check YouTube quota or OAuth token."
-          fi
-          exit 1
+          echo "Dispatching independent pipeline: Release: $TID"
+          gh workflow run release_song.yml --repo "$REPO" -f "track_id=$TID"

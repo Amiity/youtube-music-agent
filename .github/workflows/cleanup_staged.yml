@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      artifact_name:
+        description: "Optional exact artifact name to delete (blank = delete all amyai-* artifacts)"
+        required: false
+        default: ""
+        type: string
       reset_approval:
         description: "Reset queue/approval.json to {} (blocks any pending publish)"
         required: true
@@ -47,11 +52,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          ONLY_ARTIFACT: ${{ inputs.artifact_name }}
         run: |
           python3 - <<'EOF'
           import json, os, subprocess
 
           repo = os.environ["REPO"]
+          only = os.environ.get("ONLY_ARTIFACT", "").strip()
           res = subprocess.run(
               ["gh", "api", f"repos/{repo}/actions/artifacts?per_page=100"],
               capture_output=True, text=True, check=True,
@@ -60,7 +67,8 @@ jobs:
           deleted = 0
           for art in artifacts:
               name = art.get("name", "")
-              if name == "amyai-pending-reel" or name.startswith("amyai-"):
+              match = (name == only) if only else (name == "amyai-pending-reel" or name.startswith("amyai-"))
+              if match:
                   aid = art["id"]
                   d = subprocess.run(
                       ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/artifacts/{aid}"],
@@ -80,7 +88,7 @@ jobs:
           echo "{}" > queue/approval.json
           echo "Reset queue/approval.json to {}"
 
-      - name: Remove entry from queue/history.json
+      - name: Remove entry from queue/history.json and queue/pending.json
         if: inputs.remove_from_history == true
         env:
           TARGET_TID: ${{ inputs.track_id }}
@@ -88,19 +96,31 @@ jobs:
           python3 - <<'EOF'
           import json, os, pathlib
 
+          tid = os.environ.get("TARGET_TID", "").strip()
+          if tid.startswith("amyai-"):
+              tid = tid[len("amyai-"):]
+
           p = pathlib.Path("queue/history.json")
           entries = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
-          tid = os.environ.get("TARGET_TID", "").strip()
           if not entries:
               print("queue/history.json is already empty.")
           elif tid:
               before = len(entries)
               entries = [e for e in entries if str(e.get("id") or "").strip() != tid]
-              print(f"Removed {before - len(entries)} entry(s) matching track_id='{tid}'.")
+              print(f"Removed {before - len(entries)} history entry(s) matching '{tid}'.")
           else:
               removed = entries.pop()
-              print(f"Removed latest entry: id='{removed.get('id')}', video_id='{removed.get('video_id')}'.")
+              tid = str(removed.get("id") or "").strip()
+              print(f"Removed latest history entry: id='{tid}', video_id='{removed.get('video_id')}'.")
           p.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+          pp = pathlib.Path("queue/pending.json")
+          if pp.exists():
+              pending = json.loads(pp.read_text(encoding="utf-8"))
+              if isinstance(pending, dict) and tid in pending:
+                  del pending[tid]
+                  pp.write_text(json.dumps(pending, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                  print(f"Removed '{tid}' from queue/pending.json.")
           EOF
 
       - name: Clear stuck files in inbox/
@@ -112,7 +132,7 @@ jobs:
         run: |
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A queue/approval.json queue/history.json inbox
+          git add -A queue/approval.json queue/history.json queue/pending.json inbox
           if git diff --cached --quiet; then
             echo "No repository file changes to commit."
             exit 0

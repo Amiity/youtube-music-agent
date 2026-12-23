@@ -1,15 +1,31 @@
-{bpm_min}–{bpm_max} BPM modern Hindi indie-pop. Crisp, clean, uncluttered mix with ZERO lo-fi crackle, ZERO rain sounds, and NO muffled vintage textures. Key: A minor (warm, emotional, clear pop feel).
-
+{bpm_min}–{bpm_max} BPM modern Hindi indie-pop. Moody, emotional, clean and spacious mix in a warm minor key.
 Target duration: 2.5 to 3.5 minutes.
 
-Structure & Groove:
-- Intro (0:00–0:10): Clean finger-picked acoustic/electric guitar motif, warm and simple. At 0:06, bring in a steady dry kick, crisp rimshot/snare, and round sub-bass.
-- Verse 1: Dry, centered, forward South Asian male tenor lead vocal with clear syllable articulation and minimal reverb. Simple guitar, kick, and bass accompaniment so every consonant cuts through clearly.
-- Pre-Chorus: Subtle lift with soft chord sustain, keeping the lead vocal uncluttered and dry.
-- Chorus: Infectious mid-tempo indie-pop groove — steady kick, crisp snare, clean guitar hook, soft synth pulse, and a clear, memorable lead vocal hook (no heavy vocal stacks or smearing effects).
-- Verse 2: Stripped-back steady groove with guitar and bass, drums drop out for the first 2 lines then return cleanly.
-- Bridge: Brief intimate breakdown with soft keys and clear, steady chest-voice delivery (no heavy falsetto runs or melisma).
-- Final Chorus: Full balanced energy with a clean, crisp lead vocal right in front.
-- Outro: Clean fade riding the intro guitar motif and soft bass pulse.
+- Intro (0:00–0:14): one soft plucked melody. No drums, no bass.
+- Verse 1: intimate vocal with very light backing.
+- Pre-Chorus: light rhythm builds tension.
+- Chorus: deep round bass and dry drums enter together, a clear drop.
+- Break: almost everything stops for a few seconds.
+- Verse 2: medium, simple beat.
+- Bridge: voice and soft chords only.
+- Final Chorus: strongest section, still clean and uncluttered.
+- Outro: intro melody fades out.
 
-Mix: Clean, dry, balanced modern Indian indie-pop production. Forward dry centered lead vocal, crisp consonant articulation, minimal reverb, no melisma, no Western accent.
+Vocals: dry, forward male tenor, clear Hindi diction, minimal reverb, no melisma.
+Keep at most 4 instruments playing at once.
+
+
+{bpm_min}–{bpm_max} BPM modern Hindi romantic ballad with soft R&B feel. Soulful, warm, clean and spacious mix in a minor key.
+Target duration: 2.5 to 3.5 minutes.
+
+- Intro: soft simple beat and gentle chords.
+- Verse 1: smooth, intimate vocal over keys.
+- Pre-Chorus: bass enters gently.
+- Chorus: drums and soft strings open up gradually. No sudden drop.
+- Verse 2: steady relaxed groove.
+- Bridge: voice and keys only.
+- Final Chorus: widest and most emotional, never harsh.
+- Outro: gentle fade.
+
+Vocals: expressive male singer, clear Hindi diction, light reverb.
+Keep at most 4 instruments playing at once.

@@ -96,10 +96,40 @@ def clean_caption(raw_caption: str) -> str:
     return cleaned.strip()[:2200]
 
 
+def _apply_platform_hashtags(caption: str, config_key: str, max_tags: int = 4) -> str:
+    """Replace trailing hashtag line with platform-specific hashtags from config/channel.json."""
+    if not CONFIG_PATH.exists():
+        return caption
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        raw = [str(h).strip() for h in (cfg.get(config_key) or []) if str(h).strip()]
+    except Exception:
+        return caption
+    if not raw:
+        return caption
+    tags: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        tag = item if item.startswith("#") else f"#{item}"
+        if len(tag) > 1 and tag.lower() not in seen:
+            seen.add(tag.lower())
+            tags.append(tag)
+        if len(tags) >= max_tags:
+            break
+    if not tags:
+        return caption
+    lines = caption.rstrip().splitlines()
+    if lines and all(w.startswith("#") for w in lines[-1].split()):
+        lines[-1] = " ".join(tags)
+    else:
+        lines.extend(["", " ".join(tags)])
+    return "\n".join(lines).strip()[:2200]
+
+
 def load_caption(caption_path: Path) -> str:
     if not caption_path.exists():
         return ""
-    return clean_caption(caption_path.read_text(encoding="utf-8"))
+    return _apply_platform_hashtags(clean_caption(caption_path.read_text(encoding="utf-8")), "instagram_hashtags", max_tags=4)
 
 
 class TempGitHubRelease:

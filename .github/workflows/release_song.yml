@@ -1,0 +1,253 @@
+name: "Release Song (Approve & Schedule)"
+run-name: "Release: ${{ inputs.track_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      track_id:
+        description: "Track ID (or artifact name amyai-<track_id>)"
+        required: true
+        type: string
+      publish_immediately:
+        description: "Skip scheduled IST wait times after approval and publish now"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  approve:
+    name: "1. Awaiting Approval (${{ inputs.track_id }})"
+    runs-on: ubuntu-latest
+    environment: release-approval
+
+    steps:
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Record approval for this specific song
+        env:
+          TID: ${{ inputs.track_id }}
+        run: |
+          python3 scripts/approval_state.py approve --target both --track-id "$TID"
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/pending.json queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: approve $TID release [skip ci]"
+          git pull --rebase --autostash origin main
+          git push
+
+  publish_youtube:
+    name: "2. Publish YouTube (5:58 PM IST)"
+    needs: approve
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Wait until 5:58 PM IST (12:28 UTC)
+        if: inputs.publish_immediately != true
+        run: |
+          python3 -c '
+          import datetime, time
+          now = datetime.datetime.now(datetime.timezone.utc)
+          target = now.replace(hour=12, minute=28, second=0, microsecond=0)
+          wait_sec = int((target - now).total_seconds())
+          if wait_sec > 0:
+              print(f"Approved early! Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} (17:58 IST)...")
+              time.sleep(wait_sec)
+          else:
+              print(f"Already past 17:58 IST ({now.isoformat()}); publishing YouTube immediately.")
+          '
+
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Resolve song metadata
+        id: meta
+        env:
+          TID: ${{ inputs.track_id }}
+        run: python3 scripts/approval_state.py check --mode youtube --track-id "$TID"
+
+      - name: Set up Python
+        if: steps.meta.outputs.should_publish_yt == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        if: steps.meta.outputs.should_publish_yt == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Flip YouTube video to PUBLIC
+        if: steps.meta.outputs.should_publish_yt == 'true'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          VID: ${{ steps.meta.outputs.video_id }}
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: |
+          python scripts/yt_make_public.py --video-id "$VID"
+          python3 scripts/approval_state.py mark-published --target youtube --track-id "$TID"
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/pending.json queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: mark $TID youtube published [skip ci]"
+          git pull --rebase --autostash origin main
+          git push
+
+  publish_reels:
+    name: "3. Publish Reels & Short (7:57 / 8:27 PM IST)"
+    needs: [approve, publish_youtube]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Wait until 7:57 PM IST (Mon–Fri) or 8:27 PM IST (Sat–Sun)
+        if: inputs.publish_immediately != true
+        run: |
+          python3 -c '
+          import datetime, time
+          now = datetime.datetime.now(datetime.timezone.utc)
+          ist = now + datetime.timedelta(hours=5, minutes=30)
+          is_weekend = ist.weekday() >= 5
+          target_hour, target_min = (14, 57) if is_weekend else (14, 27)
+          target = now.replace(hour=target_hour, minute=target_min, second=0, microsecond=0)
+          wait_sec = int((target - now).total_seconds())
+          label = "20:27 IST (weekend)" if is_weekend else "19:57 IST (weekday)"
+          if wait_sec > 0:
+              print(f"Waiting {wait_sec}s (~{wait_sec/60:.1f} min) until {target.isoformat()} ({label})...")
+              time.sleep(wait_sec)
+          else:
+              print(f"Already past {label} ({now.isoformat()}); publishing Reels immediately.")
+          '
+
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check per-platform flags for this song
+        id: meta
+        env:
+          TID: ${{ inputs.track_id }}
+        run: python3 scripts/approval_state.py check --mode reels --track-id "$TID"
+
+      - name: Set up Python
+        if: steps.meta.outputs.should_publish_reels == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        if: steps.meta.outputs.should_publish_reels == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download exact song artifact by run_id
+        if: steps.meta.outputs.should_publish_reels == 'true'
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          run_id: ${{ steps.meta.outputs.stage_run_id }}
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: build
+          if_no_artifact_found: warn
+
+      - name: Verify exact song Reel exists
+        if: steps.meta.outputs.should_publish_reels == 'true'
+        run: |
+          TID="${{ steps.meta.outputs.track_id }}"
+          ART="${{ steps.meta.outputs.artifact_name }}"
+          echo "Target Song     : ${{ steps.meta.outputs.title }}"
+          echo "Target Track ID : $TID"
+          echo "Target Artifact : $ART (run_id=${{ steps.meta.outputs.stage_run_id }})"
+          ls -lh build/
+          if [ ! -f "build/${TID}_reel.mp4" ]; then
+            echo "::error::Expected build/${TID}_reel.mp4 not found! Refusing to upload a wrong track."
+            exit 1
+          fi
+
+      - name: Publish to Instagram
+        id: ig_publish
+        continue-on-error: true
+        if: steps.meta.outputs.should_publish_ig == 'true'
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: python scripts/ig_publish.py --track-id "$TID"
+
+      - name: Publish to Facebook Page
+        id: fb_publish
+        continue-on-error: true
+        if: steps.meta.outputs.should_publish_fb == 'true'
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: python scripts/fb_publish.py --track-id "$TID"
+
+      - name: Publish to YouTube Shorts
+        id: yt_short_publish
+        continue-on-error: true
+        if: steps.meta.outputs.should_publish_short == 'true'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: python scripts/yt_publish_short.py --track-id "$TID"
+
+      - name: Record per-platform published flags
+        if: steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
+        env:
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: |
+          if [ "${{ steps.ig_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target ig --track-id "$TID"
+          fi
+          if [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target fb --track-id "$TID"
+          fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "success" ]; then
+            python3 scripts/approval_state.py mark-published --target short --track-id "$TID"
+          fi
+          git config user.name "amyai-agent[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/pending.json queue/approval.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: update published flags for $TID [skip ci]"
+          git pull --rebase --autostash origin main
+          git push
+
+      - name: Report any platform failure
+        if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure' || steps.yt_short_publish.outcome == 'failure'
+        run: |
+          if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then echo "::warning::Instagram failed."; fi
+          if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then echo "::warning::Facebook failed."; fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then echo "::warning::YouTube Short failed."; fi
+          exit 1

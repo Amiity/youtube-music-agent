@@ -10,9 +10,18 @@ Use this guide to **test music taste, lyrics, visuals, thumbnails, and 8–10s R
 
 ### A. Test Song Concept / Lyrics Only (\$0 — no audio, no video, no upload)
 ```bash
-.venv/bin/python scripts/agent.py --skip-audio
+.venv/bin/python scripts/agent.py --skip-audio --style indie_pop
 ```
-Saves and prints `build/<track_id>.json` so you can verify `track_title`, `lyrics`, `lyria_lyrics` (`devanagari` / `romanized`), `music_prompt`, `hashtags`, and `description_hook`.
+Saves and prints `build/<track_id>.json` so you can verify `track_title` (1–2 words), `youtube_title` (SEO hook), `lyrics`, `lyria_lyrics` (`devanagari` / `romanized`), `music_prompt`, `hashtags`, and `description_hook`.
+
+### A2. Generate Audio WAV Only with a Configured Style (~\$0.10 — skips cover/video/upload)
+```bash
+.venv/bin/python scripts/agent.py --audio-only --style indie_pop --track-id test-indie-pop
+open build/test-indie-pop.wav
+
+.venv/bin/python scripts/agent.py --audio-only --style romantic_ballad --track-id test-ballad
+open build/test-ballad.wav
+```
 
 ### B. Test Music Taste / Pronunciation (~\$0.10 per clip, skips cover/video/upload)
 Test **any** genre (Hindi indie-pop, Devanagari vs Romanized, Café Jazz, Ambient) directly with `generate_audio_track()`:
@@ -136,14 +145,15 @@ Copy this repository into a new GitHub repo and customize **only** these files �
 ### A. Creative & Brand Files to Update
 | File | What to change for Café Jazz / new channel |
 | --- | --- |
-| `config/channel.json` | `channel_name`, `bpm_range` (e.g. `[70, 88]`), `genre_pool`, `cover_scenes`, `visualizer_palette` (`"gold"` looks great for Jazz!), `default_language` (`"en"`), `required_hashtags`, `fallback_hashtags`, `reel_hashtags` |
-| `prompts/music_prompt.txt` | Main Lyria music prompt (instruments, tempo, groove, instrumental vs vocal) |
+| `config/channel.json` | `channel_name`, `bpm_range` (e.g. `[70, 88]`), `genre_pool`, `music_style` / `music_styles`, `cover_scenes`, `visualizer_palette` (`"gold"` looks great for Jazz!), `default_language` (`"en"`), `youtube_title_hooks`, `youtube_hashtags`, `instagram_hashtags`, `facebook_hashtags`, `shorts_hashtags`, `required_hashtags`, `fallback_hashtags` |
+| `prompts/styles/*.txt` | One file per music style (add new styles and register in `config/channel.json` `music_styles`) |
 | `prompts/lyrics_system.txt` | Songwriting rules (for instrumental channels, instruct *"instrumental only, no vocals"*) |
 | `prompts/cover_prompt.txt` | Visual aesthetic for Nano Banana 3 covers (e.g., warm sunlit café, vinyl, coffee cup) |
 | `prompts/description_template.txt` | YouTube description layout, credits, CTA |
 | `data/keywords.json` | Rotating themes/moods (e.g., `espresso`, `rainy window`, `vinyl`, `bossa nova`, `morning brew`) |
 | `assets/amyai_logo.png` | Replace with your new channel's circular RGBA PNG logo (update `logo_image` in `config/channel.json`) |
 | `queue/history.json` | Start fresh with `[]` |
+| `queue/pending.json` | Start fresh with `{}` |
 | `queue/approval.json` | Start fresh with `{}` |
 
 ### B. GitHub Secrets & Environment in the New Repo
@@ -158,14 +168,10 @@ Copy this repository into a new GitHub repo and customize **only** these files �
 
 ---
 
-## 3. One-Shot Taste Override (Without Editing Prompts)
-Put temporary overrides inside `queue/next_track.json` (auto-archived & cleared after successful upload):
-```json
-{
-  "track_title": "Midnight Espresso",
-  "genre": "Warm Acoustic Cafe Jazz",
-  "tempo_bpm": 78,
-  "lyria_lyric_mode": "romanized",
-  "extra_instructions": "Instrumental only, mellow saxophone lead with soft brushed drums."
-}
+## 3. Custom Metadata for an Uploaded MP3 (Optional Sidecar)
+Drop a matching `.txt` or `.json` file next to your MP3 in `inbox/` (same base filename):
+```text
+inbox/midnight-espresso.mp3
+inbox/midnight-espresso.txt
 ```
+See `inbox/README.md` for the exact format.

@@ -1,10 +1,16 @@
-name: Publish Scheduled Amyai Release
+name: "Publish Track Manually (Immediate)"
+run-name: "Manual Publish: ${{ inputs.track || 'latest' }} (${{ inputs.target }})"
 
 on:
   workflow_dispatch:
     inputs:
+      track:
+        description: "Track ID or Artifact name (e.g. amyai-20261223-song2). Blank = latest pending."
+        required: false
+        default: ""
+        type: string
       target:
-        description: "Manual fallback: publish previously staged release immediately"
+        description: "Where to publish immediately"
         required: true
         default: "all"
         type: choice
@@ -12,190 +18,151 @@ on:
           - all
           - youtube
           - reels
-          - ig
-          - fb
-          - short
+          - shorts
+          - facebook
+          - instagram
 
 permissions:
   contents: write
   actions: read
 
 concurrency:
-  group: Amyai-scheduled-release
+  group: Amyai-manual-publish
   cancel-in-progress: false
 
 jobs:
-  release:
+  publish:
+    name: "Publish ${{ inputs.track || 'latest' }} -> ${{ inputs.target }}"
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
-      - name: Check out repository
+      - name: Check out latest main
         uses: actions/checkout@v4
+        with:
+          ref: main
 
-      - name: Determine release target
-        id: target
+      - name: Resolve target track & flags
+        id: meta
+        env:
+          REQ_TRACK: ${{ inputs.track }}
+          REQ_TARGET: ${{ inputs.target }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "mode=${{ inputs.target }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "28 12 * * *" ]; then
-            echo "mode=youtube" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=reels" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Check persistent approval status
-        id: approval
-        run: python3 scripts/approval_state.py check --mode "${{ steps.target.outputs.mode }}"
+          python3 scripts/approval_state.py list
+          python3 scripts/approval_state.py check --mode "$REQ_TARGET" --track-id "$REQ_TRACK" --force
 
       - name: Set up Python
-        if: steps.approval.outputs.should_publish_yt == 'true' || steps.approval.outputs.should_publish_reels == 'true'
+        if: steps.meta.outputs.should_publish_yt == 'true' || steps.meta.outputs.should_publish_reels == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
       - name: Install Python dependencies
-        if: steps.approval.outputs.should_publish_yt == 'true' || steps.approval.outputs.should_publish_reels == 'true'
+        if: steps.meta.outputs.should_publish_yt == 'true' || steps.meta.outputs.should_publish_reels == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Make approved YouTube video public
+      - name: Flip YouTube video to PUBLIC
         id: yt_pub
-        if: steps.approval.outputs.should_publish_yt == 'true'
+        if: steps.meta.outputs.should_publish_yt == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-        run: |
-          if [ -n "${{ steps.approval.outputs.video_id }}" ]; then
-            python scripts/yt_make_public.py --video-id "${{ steps.approval.outputs.video_id }}"
-          else
-            python scripts/yt_make_public.py
-          fi
+          VID: ${{ steps.meta.outputs.video_id }}
+        run: python scripts/yt_make_public.py --video-id "$VID"
 
-      - name: Download staged Reel from GCS
-        if: steps.approval.outputs.should_publish_reels == 'true'
-        env:
-          GCS_BUCKET_NAME: ${{ secrets.GCS_BUCKET_NAME }}
-          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-        run: python scripts/gcs_stage.py --mode download
-
-      - name: Download staged Reel artifact by exact run_id
-        if: steps.approval.outputs.should_publish_reels == 'true' && steps.approval.outputs.stage_run_id != ''
+      - name: Download exact song artifact by run_id
+        if: steps.meta.outputs.should_publish_reels == 'true' && steps.meta.outputs.stage_run_id != ''
         uses: dawidd6/action-download-artifact@v6
         with:
-          run_id: ${{ steps.approval.outputs.stage_run_id }}
-          name: ${{ steps.approval.outputs.artifact_name || 'amyai-pending-reel' }}
+          run_id: ${{ steps.meta.outputs.stage_run_id }}
+          name: ${{ steps.meta.outputs.artifact_name }}
           path: build
           if_no_artifact_found: warn
 
-      - name: Download latest staged Reel artifact (fallback if no stage_run_id)
-        if: steps.approval.outputs.should_publish_reels == 'true' && steps.approval.outputs.stage_run_id == ''
-        uses: dawidd6/action-download-artifact@v6
-        with:
-          workflow: publish_track.yml
-          name: ${{ steps.approval.outputs.artifact_name || 'amyai-pending-reel' }}
-          path: build
-          if_no_artifact_found: warn
-
-      - name: Verify target track matches downloaded artifact
-        if: steps.approval.outputs.should_publish_reels == 'true'
+      - name: Verify target track matches artifact
+        if: steps.meta.outputs.should_publish_reels == 'true'
         run: |
-          TID="${{ steps.approval.outputs.track_id }}"
-          TITLE="${{ steps.approval.outputs.title }}"
-          VID="${{ steps.approval.outputs.video_id }}"
-          RID="${{ steps.approval.outputs.stage_run_id }}"
-          echo "=========================================="
-          echo "Target Song     : $TITLE"
+          TID="${{ steps.meta.outputs.track_id }}"
+          ART="${{ steps.meta.outputs.artifact_name }}"
+          echo "Target Song     : ${{ steps.meta.outputs.title }}"
           echo "Target Track ID : $TID"
-          echo "Target Video ID : $VID"
-          echo "Artifact Run ID : ${RID:-latest (fallback)}"
-          echo "Files in build/ :"
+          echo "Target Artifact : $ART (run_id=${{ steps.meta.outputs.stage_run_id }})"
           ls -lh build/
-          echo "=========================================="
-          if [ -n "$TID" ] && [ ! -f "build/${TID}_reel.mp4" ]; then
-            echo "::error::Expected Reel build/${TID}_reel.mp4 not found! Refusing to upload a wrong/old track."
+          if [ ! -f "build/${TID}_reel.mp4" ]; then
+            echo "::error::Expected build/${TID}_reel.mp4 not found! Refusing to upload a wrong track."
             exit 1
           fi
 
-      - name: Publish approved Reel to Instagram
+      - name: Publish to Instagram
         id: ig_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_ig == 'true'
+        if: steps.meta.outputs.should_publish_ig == 'true'
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          TID: ${{ steps.approval.outputs.track_id }}
-        run: |
-          REEL_URL=$(python -c 'import json, pathlib; p=pathlib.Path("build/gcs_review_links.json"); print(json.loads(p.read_text()).get("signed_urls", {}).get("reel_mp4", "") if p.exists() else "")')
-          if [ -n "$REEL_URL" ]; then
-            REEL_PUBLIC_URL="$REEL_URL" python scripts/ig_publish.py --track-id "$TID"
-          else
-            python scripts/ig_publish.py --track-id "$TID"
-          fi
+          TID: ${{ steps.meta.outputs.track_id }}
+        run: python scripts/ig_publish.py --track-id "$TID"
 
-      - name: Publish approved Reel to Facebook Page
+      - name: Publish to Facebook Page
         id: fb_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_fb == 'true'
+        if: steps.meta.outputs.should_publish_fb == 'true'
         env:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          TID: ${{ steps.approval.outputs.track_id }}
+          TID: ${{ steps.meta.outputs.track_id }}
         run: python scripts/fb_publish.py --track-id "$TID"
 
-      - name: Publish approved Reel as YouTube Short
+      - name: Publish to YouTube Shorts
         id: yt_short_publish
         continue-on-error: true
-        if: steps.approval.outputs.should_publish_short == 'true'
+        if: steps.meta.outputs.should_publish_short == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          TID: ${{ steps.approval.outputs.track_id }}
+          TID: ${{ steps.meta.outputs.track_id }}
         run: python scripts/yt_publish_short.py --track-id "$TID"
 
-      - name: Record published flags in queue/approval.json
+      - name: Record published flags
         if: steps.yt_pub.outcome == 'success' || steps.ig_publish.outcome == 'success' || steps.fb_publish.outcome == 'success' || steps.yt_short_publish.outcome == 'success'
+        env:
+          TID: ${{ steps.meta.outputs.track_id }}
         run: |
           if [ "${{ steps.yt_pub.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target youtube
+            python3 scripts/approval_state.py mark-published --target youtube --track-id "$TID"
           fi
           if [ "${{ steps.ig_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target ig
+            python3 scripts/approval_state.py mark-published --target ig --track-id "$TID"
           fi
           if [ "${{ steps.fb_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target fb
+            python3 scripts/approval_state.py mark-published --target fb --track-id "$TID"
           fi
           if [ "${{ steps.yt_short_publish.outcome }}" = "success" ]; then
-            python3 scripts/approval_state.py mark-published --target short
+            python3 scripts/approval_state.py mark-published --target short --track-id "$TID"
           fi
           git config user.name "amyai-agent[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add queue/approval.json
+          git add queue/pending.json queue/approval.json
           if git diff --cached --quiet; then
             exit 0
           fi
-          git commit -m "chore: mark scheduled release published [skip ci]"
+          git commit -m "chore: mark $TID manual publish (${{ inputs.target }}) [skip ci]"
           git pull --rebase --autostash origin main
           git push
 
-      - name: Report social publish failure
+      - name: Report any platform failure
         if: steps.ig_publish.outcome == 'failure' || steps.fb_publish.outcome == 'failure' || steps.yt_short_publish.outcome == 'failure'
         run: |
-          if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then
-            echo "::warning::Instagram Reel publish failed. Check IG_ACCESS_TOKEN."
-          fi
-          if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then
-            echo "::warning::Facebook Page Reel publish failed. Check FB_PAGE_ID and pages_manage_posts."
-          fi
-          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then
-            echo "::warning::YouTube Short upload failed. Check YouTube quota or OAuth token."
-          fi
+          if [ "${{ steps.ig_publish.outcome }}" = "failure" ]; then echo "::warning::Instagram failed."; fi
+          if [ "${{ steps.fb_publish.outcome }}" = "failure" ]; then echo "::warning::Facebook failed."; fi
+          if [ "${{ steps.yt_short_publish.outcome }}" = "failure" ]; then echo "::warning::YouTube Short failed."; fi
           exit 1

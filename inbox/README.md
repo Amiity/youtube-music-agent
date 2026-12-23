@@ -1,31 +1,33 @@
 # Mobile Upload Inbox
 
-Drop an audio file (`.mp3`, `.wav`, `.m4a`, `.flac`, `.ogg`, `.aac`) here from the **GitHub mobile app** or browser to automatically publish to **YouTube**, **Instagram Reels**, and **Facebook Page Reels** (keep files under GitHub's 25 MB upload limit).
+Drop one or multiple audio files (`.mp3`, `.wav`, `.m4a`, `.flac`, `.ogg`, `.aac`) here from the **GitHub mobile app** or browser (under GitHub's 25 MB upload limit).
 
-## Option 1 — Audio + custom description (fastest, skips Lyria & Gemini)
-Upload **two files with the same name**:
+## What happens automatically
+1. **`Prepare Inbox Songs (Per-Song Matrix)`** runs **one isolated job per song** (`max-parallel: 1`, `fail-fast: false`):
+   - Converts MP3 → WAV (**skips Lyria — \$0 music cost**).
+   - Generates a 2K cover image (`gemini-nano-banana-3`), renders `1920×1080` `aura` video, builds a titled `1280×720` YouTube thumbnail (`PRESENTS BY AMYAI`).
+   - Uploads to **YouTube as `unlisted`** (with AI disclosure & rotating SEO title hook).
+   - Renders the matching uncropped `9:16` Reel MP4 (reusing the YouTube MP4 — no re-render), IG cover, and clean caption.
+   - Uploads its **own isolated artifact** named **`amyai-<track_id>`**.
+   - Adds the track to `queue/pending.json`, deletes the processed MP3 from `inbox/`, and emails you the review link.
+   - Spawns its **own independent `Release: <track_id>` pipeline** waiting for your approval.
+2. **Approve whichever song you want, whenever you want** — e.g., approve `song2` today before 5:30 PM IST (YouTube `5:58 PM`, IG/FB/Short `7:57 PM Mon–Fri` or `8:27 PM Sat–Sun IST`), and leave `song1` & `song3` waiting until tomorrow.
+
+## Optional sidecar metadata
+Upload a matching `.txt` or `.json` file next to your MP3 (same filename):
 - `inbox/my-song.mp3`
 - `inbox/my-song.txt`
 
 Example `inbox/my-song.txt`:
 ```text
-Title: My Song — Amyai (Official Audio)
+Title: O Piya | Amyai | Late Night Drive Song | Official Audio
 Privacy: unlisted
-Tags: Amyai, Hindi indie pop, romantic song
+Tags: Amyai, O Piya, Indie Pop, Romantic Song
 
 Your full YouTube description goes here...
 Everything after the blank line is posted verbatim!
 ```
 
-*(You can also upload `inbox/my-song.json` using the same fields as `queue/next_track.json`, plus optional `"description"`.)*
-
-## Option 2 — Audio only (skips Lyria, lets Gemini write metadata)
-Just upload `inbox/my-song.mp3` — the pipeline automatically:
-1. Converts it to WAV (verifying it's a real audio file, not an HTML page or LFS pointer).
-2. Derives the title from the filename and writes SEO description, tags, and hashtags with Gemini.
-3. Generates a 2K cinematic cover image (`gemini-nano-banana-3`), renders `1920×1080` video with the `aura/neon` visualizer, and builds a titled `1280×720` YouTube thumbnail (`PRESENTS BY AMYAI`).
-4. Uploads to YouTube (with AI disclosure), builds the matching uncropped `9:16` Reel MP4 (`OUT NOW • FULL SONG ON YOUTUBE`) + cover + 4-hashtag caption, and publishes to Instagram Reels and Facebook Page Reels with first comments.
-
-## After upload & failure safety
-- **When YouTube succeeds** (even if Instagram or Facebook fails): processed audio and sidecar files are deleted from `inbox/` and logged in `queue/history.json`, so the song will **never** be double-uploaded to YouTube. Any failed social Reel is still saved as a workflow artifact (`amyai-reel-<run_id>`) for 14 days.
-- **When YouTube fails** (e.g., invalid MP3 or YouTube upload limit): your files stay untouched in `inbox/` for retry.
+## Failure safety
+- **If a song fails before YouTube upload:** its MP3 stays untouched in `inbox/` for retry, while other songs in the same batch still finish cleanly.
+- **If you want to skip/remove a staged song:** run **`Cleanup Staged / Stuck Track`** with its exact `track_id` (`remove_from_history: true`) and/or `artifact_name` (`amyai-<track_id>`).

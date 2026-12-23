@@ -1,0 +1,29 @@
+name: "Daily 4 PM Approval Digest Email"
+
+on:
+  schedule:
+    # 10:30 UTC == 16:00 IST (daily summary of all songs waiting for approval)
+    - cron: "30 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    name: "Send 4 PM IST Digest Email"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Send HTML approval digest email
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          REVIEW_EMAIL_TO: ${{ secrets.REVIEW_EMAIL_TO }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/send_daily_digest.py
