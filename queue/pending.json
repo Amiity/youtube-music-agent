@@ -4,7 +4,7 @@
     "video_id": "iJmPHq8o5Bs",
     "title": "Tere Bina | Amyai | Romantic Love Song | Official Audio",
     "youtube_approved": true,
-    "youtube_published": false,
+    "youtube_published": true,
     "reels_approved": true,
     "reels_published": false,
     "ig_published": false,
@@ -14,6 +14,7 @@
     "artifact_name": "amyai-20261223-tere-bina",
     "staged_at": "2026-12-23T13:31:20.032980+00:00",
     "youtube_approved_at": "2026-12-23T13:36:50.735706+00:00",
-    "reels_approved_at": "2026-12-23T13:36:50.735706+00:00"
+    "reels_approved_at": "2026-12-23T13:36:50.735706+00:00",
+    "youtube_published_at": "2026-12-23T13:37:17.641051+00:00"
   }
 }
