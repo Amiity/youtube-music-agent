@@ -3,7 +3,7 @@
   "video_id": "GNs8xAlAXAs",
   "title": "Chehra Tera | Amyai | Chill Indie Pop | Official Audio",
   "youtube_approved": true,
-  "youtube_published": false,
+  "youtube_published": true,
   "reels_approved": true,
   "reels_published": false,
   "ig_published": false,
@@ -13,5 +13,6 @@
   "artifact_name": "amyai-20261225-chehra-tera",
   "staged_at": "2026-12-25T09:26:03.943504+00:00",
   "youtube_approved_at": "2026-12-25T12:55:19.526400+00:00",
-  "reels_approved_at": "2026-12-25T12:55:19.526400+00:00"
+  "reels_approved_at": "2026-12-25T12:55:19.526400+00:00",
+  "youtube_published_at": "2026-12-25T12:56:19.176561+00:00"
 }
