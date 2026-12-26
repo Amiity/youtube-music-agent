@@ -72,15 +72,19 @@
     "youtube_approved": true,
     "youtube_published": true,
     "reels_approved": true,
-    "reels_published": false,
-    "ig_published": false,
-    "fb_published": false,
-    "short_published": false,
+    "reels_published": true,
+    "ig_published": true,
+    "fb_published": true,
+    "short_published": true,
     "stage_run_id": "51906084068",
     "artifact_name": "amyai-20261226-faasle",
     "staged_at": "2026-12-26T06:14:45.827722+00:00",
     "youtube_approved_at": "2026-12-26T13:36:52.010124+00:00",
     "reels_approved_at": "2026-12-26T13:36:52.010124+00:00",
-    "youtube_published_at": "2026-12-26T13:37:40.894523+00:00"
+    "youtube_published_at": "2026-12-26T13:37:40.894523+00:00",
+    "ig_published_at": "2026-12-26T15:05:23.740985+00:00",
+    "fb_published_at": "2026-12-26T15:05:23.771116+00:00",
+    "short_published_at": "2026-12-26T15:05:23.801050+00:00",
+    "reels_published_at": "2026-12-26T15:05:23.801050+00:00"
   }
 }
