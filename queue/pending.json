@@ -64,5 +64,20 @@
     "fb_published_at": "2026-12-25T14:30:31.716387+00:00",
     "short_published_at": "2026-12-25T14:30:34.749778+00:00",
     "reels_published_at": "2026-12-25T14:30:34.749778+00:00"
+  },
+  "20261226-faasle": {
+    "track_id": "20261226-faasle",
+    "video_id": "Tk27BCAJLyI",
+    "title": "Faasle | Amyai | Soft Romantic Ballad | Official Audio",
+    "youtube_approved": false,
+    "youtube_published": false,
+    "reels_approved": false,
+    "reels_published": false,
+    "ig_published": false,
+    "fb_published": false,
+    "short_published": false,
+    "stage_run_id": "51906084068",
+    "artifact_name": "amyai-20261226-faasle",
+    "staged_at": "2026-12-26T06:14:45.827722+00:00"
   }
 }
