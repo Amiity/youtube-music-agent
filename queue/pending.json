@@ -86,5 +86,20 @@
     "fb_published_at": "2026-12-26T15:05:23.771116+00:00",
     "short_published_at": "2026-12-26T15:05:23.801050+00:00",
     "reels_published_at": "2026-12-26T15:05:23.801050+00:00"
+  },
+  "20261227-tu-mila": {
+    "track_id": "20261227-tu-mila",
+    "video_id": "T36dy5zasQ4",
+    "title": "Tu Mila | Amyai | Chill Indie Pop | Official Audio",
+    "youtube_approved": false,
+    "youtube_published": false,
+    "reels_approved": false,
+    "reels_published": false,
+    "ig_published": false,
+    "fb_published": false,
+    "short_published": false,
+    "stage_run_id": "52077756526",
+    "artifact_name": "amyai-20261227-tu-mila",
+    "staged_at": "2026-12-27T08:04:47.296034+00:00"
   }
 }
