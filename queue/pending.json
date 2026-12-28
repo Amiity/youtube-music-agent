@@ -94,15 +94,19 @@
     "youtube_approved": true,
     "youtube_published": true,
     "reels_approved": true,
-    "reels_published": false,
-    "ig_published": false,
-    "fb_published": false,
-    "short_published": false,
+    "reels_published": true,
+    "ig_published": true,
+    "fb_published": true,
+    "short_published": true,
     "stage_run_id": "52077756526",
     "artifact_name": "amyai-20261227-tu-mila",
     "staged_at": "2026-12-27T08:04:47.296034+00:00",
     "youtube_approved_at": "2026-12-27T08:59:57.863470+00:00",
     "reels_approved_at": "2026-12-27T08:59:57.863470+00:00",
-    "youtube_published_at": "2026-12-27T12:29:28.106434+00:00"
+    "youtube_published_at": "2026-12-27T12:29:28.106434+00:00",
+    "ig_published_at": "2026-12-28T14:14:48.885596+00:00",
+    "fb_published_at": "2026-12-28T14:14:48.927843+00:00",
+    "short_published_at": "2026-12-28T14:14:48.971820+00:00",
+    "reels_published_at": "2026-12-28T14:14:48.971820+00:00"
   }
 }
