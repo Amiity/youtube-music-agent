@@ -108,5 +108,20 @@
     "fb_published_at": "2026-12-28T14:14:48.927843+00:00",
     "short_published_at": "2026-12-28T14:14:48.971820+00:00",
     "reels_published_at": "2026-12-28T14:14:48.971820+00:00"
+  },
+  "20261229-mehram": {
+    "track_id": "20261229-mehram",
+    "video_id": "l-N9NXAQhZM",
+    "title": "Mehram | Amyai | Late Night Drive Song | Official Audio",
+    "youtube_approved": false,
+    "youtube_published": false,
+    "reels_approved": false,
+    "reels_published": false,
+    "ig_published": false,
+    "fb_published": false,
+    "short_published": false,
+    "stage_run_id": "52531188129",
+    "artifact_name": "amyai-20261229-mehram",
+    "staged_at": "2026-12-29T13:59:39.432741+00:00"
   }
 }
