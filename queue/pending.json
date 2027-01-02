@@ -130,5 +130,20 @@
     "fb_published_at": "2026-12-29T14:25:50.222268+00:00",
     "short_published_at": "2026-12-29T14:25:50.264182+00:00",
     "reels_published_at": "2026-12-29T14:25:50.264182+00:00"
+  },
+  "20270102-darmiyan": {
+    "track_id": "20270102-darmiyan",
+    "video_id": "p_9RH1UdBjo",
+    "title": "Darmiyan | Amyai | Late Night Drive Song | Official Audio",
+    "youtube_approved": false,
+    "youtube_published": false,
+    "reels_approved": false,
+    "reels_published": false,
+    "ig_published": false,
+    "fb_published": false,
+    "short_published": false,
+    "stage_run_id": "53294093991",
+    "artifact_name": "amyai-20270102-darmiyan",
+    "staged_at": "2027-01-02T12:13:32.239577+00:00"
   }
 }
